@@ -21,7 +21,7 @@ the UI.
 | setting | value |
 |---|---|
 | required checks | **13** (listed below) |
-| strict (up to date before merge) | **false** |
+| strict (up to date before merge) | **true** |
 | enforce admins | true |
 | required linear history | false |
 | force pushes / deletions | false / false |
@@ -94,31 +94,33 @@ them from before that date (e.g. `d07710d`, `be1f7bb`). Leaving it false keeps t
 history readable as it is; turning it on is a separate decision about how merges
 should look, not a fix.
 
-### `strict: false` — the tradeoff, stated honestly
+### `strict: true` — turned back on 2026-11-29
 
-**This was `true` until 2026-11-18 or later, and is `false` now.** The archived
-snapshot of the live configuration taken on 2026-11-18 recorded `strict: true`
-alongside these same 13 checks. Nothing recorded when it changed or why, and
-nothing failed when it did -- which is the whole reason this file is now checked
-against the remote instead of being believed.
+**This was `true` until 2026-11-18 or later, silently became `false`, and was turned
+back on 2026-11-29.** The archived snapshot of the live configuration taken on
+2026-11-18 recorded `strict: true` alongside these same 13 checks. Nothing recorded
+when it changed or why, and nothing failed when it did -- which is the whole reason
+this file is now checked against the remote instead of being believed (`F-5d6640f8`).
 
-What the setting means: with `strict: false`, the checks that pass are `this PR in
-isolation`, not `main + this PR`. Two PRs that are each green can therefore merge
-into a broken `main`, and neither PR's checks would have noticed. That is a real
-gap, not a theoretical one.
+What the setting means: without it, the checks that pass are `this PR in isolation`,
+not `main + this PR`. Two PRs that are each green could therefore merge into a broken
+`main`, and neither PR's checks would have noticed. That is a real gap, not a
+theoretical one.
 
-With `strict: true`, merging one PR marks every other open PR out of date, and each
-needs *Update branch* plus a ~13 min re-run.
+The cost is real and is the reason it was off: with `strict: true`, merging one PR
+marks every other open PR out of date, and each needs *Update branch* plus a ~13 min
+re-run (wall clock is `pytest-windows`). It was turned on at a moment when the open PR
+count was **zero**, so that cost was nothing to pay. A repo carrying several
+long-lived PRs may reasonably decide otherwise -- that is a scheduling decision, and
+it should be made by editing this row, not by flipping the switch in the UI where
+nobody records it.
 
-It is `false` today. If you want the gap closed, run:
-
-```
-python scripts/apply_branch_protection.py          # shows strict: false -> true
-python scripts/apply_branch_protection.py --apply  # writes, then reads back
-```
-
-Do not "fix" this by editing the row above to say `true`: `--live` will fail, and
-it is right to. The row describes the remote, not the intention.
+`--live` in `.github/workflows/dependency-audit.yml` is deliberately **not** run in
+CI (the audit workflow has no admin token), so this row is checked by the offline half
+only on every PR; `--live` is a local/audit-time check. The failure mode that
+motivated all of this -- a setting drifting away with no signal -- is therefore
+narrowed, not eliminated: it is still caught by whoever runs `--live`, plus the
+observation that merge commits and stale-branch behaviour change visibly.
 
 ## How the gate was proven armed
 
