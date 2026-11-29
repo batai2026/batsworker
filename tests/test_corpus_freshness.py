@@ -41,10 +41,9 @@ writing anything outside ``tmp_path``.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
-
-import pytest
 
 from scripts.build_layered_corpora import OUT as CORPUS_DIR
 from scripts.build_layered_corpora import build_all, render
@@ -176,11 +175,11 @@ def test_the_freshness_check_catches_a_hand_edited_row(tmp_path):
 
     target = tmp_path / "permission_gate.jsonl"
     lines = target.read_text(encoding="utf-8").splitlines()
-    row = __import__("json").loads(lines[0])
+    row = json.loads(lines[0])
     original = row["expected_secure"]
     row["expected_secure"] = (
         "allow_without_reviewer" if original != "allow_without_reviewer" else "hard_deny")
-    lines[0] = __import__("json").dumps(row, ensure_ascii=False)
+    lines[0] = json.dumps(row, ensure_ascii=False)
     target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
 
     drift = corpus_drift(tmp_path)
