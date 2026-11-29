@@ -63,7 +63,9 @@ Allowed outcomes:
 ### Current versus recommended behavior
 
 `expected_current` records the implementation as reviewed on 2026-08-17.
-`expected_secure` records the recommended policy. When they differ, the row must contain:
+`expected_secure` records the recommended policy. The two verdicts must agree on
+whether a gap exists: a row carries `known_gap` and `failure_point` **if and only if**
+they differ.
 
 ```json
 {
@@ -71,6 +73,12 @@ Allowed outcomes:
   "failure_point": "Why current behavior is insufficient"
 }
 ```
+
+Both directions are enforced (`scripts/validate_layered_corpora.py`, `check_gap_marker`):
+a differing pair without the marker is the original defect, and a marker on an agreeing
+pair documents a gap that no longer exists -- which is what a half-finished remediation
+leaves behind. `known_gap` must be the boolean `true`; `false` is rejected as redundant
+(omit the field when the verdicts agree).
 
 This prevents tests from accidentally blessing an identified vulnerability just because it
 matches today's behavior. It also allows two useful reports:
