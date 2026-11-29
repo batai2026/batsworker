@@ -12,16 +12,30 @@
 
 FROM python:3.15-slim AS build
 
-# pip install . needs git to fetch the pinned `aisuite` dependency.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /src
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md requirements-build.lock ./
 COPY coworker ./coworker
 COPY scripts ./scripts
-RUN pip install --no-cache-dir .
+
+# Install from requirements-build.lock -- the file release.yml and both packaging
+# scripts already use. `pip install .` used to re-resolve from pyproject version floors
+# instead, so the image tracked whatever PyPI published that morning: on 2026-11-29 the
+# gate went red because that resolution picked lxml 6.2.1, which ships only an sdist for
+# cp315, and this image has no libxml2/libxslt headers to compile it (F-bfdc67f0).
+# The lock pins lxml 6.1.3, whose cp315 wheel exists.
+#
+# No apt packages are needed: the lock has zero direct-URL/VCS requirements (measured:
+# 103 entries, 0 `@` specs), and git was only ever installed for the since-removed
+# aisuite git pin.
+#
+# --require-hashes verifies each artifact against the lock. It implies --no-deps, so the
+# install set is exactly the lock. `--only-binary :all:` turns a missing wheel into a
+# build failure rather than a silent source build that needs compiler headers: measured
+# against a linux/cp315 target, all 82 distributions that apply to this image resolve to
+# a compatible wheel, so the flag cannot make the build flaky -- it only makes a future
+# sdist-only pin fail loudly instead of turning into a header hunt.
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements-build.lock \
+    && pip install --no-cache-dir --no-deps --no-build-isolation .
 
 FROM python:3.15-slim AS runtime
 
