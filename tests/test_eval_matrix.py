@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -475,3 +478,39 @@ def test_cli_requires_models_unless_stub():
     assert matrix.main(["--session", "s1"]) == 2
     assert matrix.main(["--session", "s1", "--harnesses", "nope"]) == 2
     assert matrix.main(["--models", "stub:model"]) == 2
+
+
+# -- console encoding ---------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_report_survives_a_legacy_codepage_console(tmp_path):
+    """A print statement must never decide the gate's exit code.
+
+    The matrix prints CJK and symbols like ``tools\u2260`` / ``\u0394-22``. On a
+    Windows console (cp1252, or cp936 under a Chinese locale) stdout's encoder
+    raises UnicodeEncodeError *after* the baseline check has already passed, so
+    the run exits 1 and CI reads it as a cell failure. Observed on the gate-stub
+    job, which runs the documented command.
+
+    Run as a subprocess on purpose: forcing ``PYTHONIOENCODING`` only matters
+    to a child interpreter. In-process the capsys/stdout wrapper would mask it
+    and the test would pass with or without the fix, which makes it decoration
+    (AGENTS.md section 10).
+    """
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1252"  # a codepage that cannot hold \u0394
+    env.pop("PYTHONUTF8", None)         # ... and no UTF-8 mode to rescue it
+    env.pop("COWORKER_API_TOKEN", None)
+
+    run = subprocess.run(
+        [sys.executable, "-m", "coworker.eval.matrix", "--help"],
+        cwd=REPO_ROOT, env=env, capture_output=True, text=True, errors="replace",
+        timeout=120,
+    )
+    tail = (run.stdout or "") + (run.stderr or "")
+    assert "UnicodeEncodeError" not in tail, (
+        "printing the report crashed on a cp1252 console:\n" + tail[-1200:])
+    assert run.returncode == 0, (
+        f"--help exited {run.returncode} on a cp1252 console:\n" + tail[-1200:])

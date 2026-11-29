@@ -165,9 +165,13 @@ actually automated today — stated plainly, gaps included:
   resolved from `pyproject.toml` while ignoring the lockfile is outside the scan; (2)
   `uv.lock` includes dev and optional extras, so it overstates what actually ships;
   (3) CI installs `requirements-dev.lock`, which is `uv export`ed from `uv.lock` by
-  hand — a lock that drifts from that export is scanned but not installed from. The
-  version floors in `pyproject.toml` (e.g. `pypdf>=6.21.4`) remain the review-time
-  control for the last two.
+  hand — a lock that drifts from that export is scanned but not installed from. That
+  drift is caught rather than trusted: `scripts/check_lock_consistency.py` (in the
+  `lock-consistency` job) re-exports `uv.lock` and fails the build if either installed
+  lock differs, so a stale pair cannot reach a green PR. The check owes its existence
+  to a gap: between 2026-11-29 and its introduction a mismatched lock was installed
+  while a different one was scanned. The version floors in `pyproject.toml` (e.g.
+  `pypdf>=6.21.4`) remain the review-time control for the first two.
 
 ## Safe harbour
 
