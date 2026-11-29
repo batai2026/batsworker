@@ -59,7 +59,7 @@ here *and* in that file — both documents record the same set.
 | `gui-unit-windows` | same | Vitest on Windows, where quote/encoding breakage differs |
 | `gui-e2e` | `npm run e2e` | Hermetic Playwright: mocked `/v1` and WebSocket, no model or network |
 | `rust` | `cargo clippy --all-targets -- -D warnings`, `cargo test --manifest-path stt/Cargo.toml` | Builds the SPA first; `-D warnings` means clippy lints fail the build |
-| `gate-stub` | `python -m coworker.eval.matrix --case evals/ci-case --stub --check-baseline` | Deterministic stub eval baseline; real-model matrix is manual (`workflow_dispatch`) |
+new" string="true">| `gate-stub` | `python -m coworker.eval.matrix --case evals/ci-case --stub --check-baseline` (needs an empty `--workspace` + `COWORKER_STATE_DIR` — see the eval block below) | Deterministic stub eval baseline; real-model matrix is manual (`workflow_dispatch`) |
 | `new-vulnerabilities / osv-scan` | `osv-scanner` against the PR's added vulns | Dependency delta — fails only on advisories the PR *adds*, not the accepted backlog |
 | `suppression-register` | `python scripts/check_suppressions.py --check-expiry 30` + register drift + `python scripts/check_branch_protection.py --offline` | Dead/stale `osv-scanner.toml` exemptions, expiry within 30 days, the expiry register matching config, and `docs/branch-protection.md` matching what the workflows can actually report |
 
@@ -81,6 +81,23 @@ npx tsc --noEmit
 npm test
 npm run e2e                          # first run: npx playwright install chromium
 ```
+
+The eval gate (`gate-stub`) needs one more thing than the other jobs: an **empty,
+non-git workspace and an empty state dir**, because the outbound payload embeds the
+workspace path, `git status`/recent commits and the per-turn clock. Run it from the
+repo root, outside the tree:
+
+```shell
+COWORKER_STATE_DIR=$(mktemp -d) python -m coworker.eval.matrix \
+  --case evals/ci-case --stub \
+  --workspace "$(mktemp -d)" --check-baseline
+```
+
+Pointing `--workspace` at the repo root instead makes the run fail with
+`bytes_drift` (plus a warning) *and* drops the case's `notes.txt` into the tree.
+CI pins both under `${{ runner.temp }}`; the command documented here used to omit
+them, so the one line in this file that was supposed to reproduce `gate-stub`
+locally reproduced a red job.
 
 Coverage is a gate at **82%** (`[tool.coverage.report] fail_under`). It sits a
 point under the last measured full-suite number on purpose, to absorb platform
