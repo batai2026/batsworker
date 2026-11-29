@@ -25,9 +25,27 @@ REVIEW_LABELS = {"allow", "ask", "deny"}
 
 def dump(name: str, rows: list[dict[str, Any]]) -> None:
     path = OUT / name
-    text = "\n".join(json.dumps(row, ensure_ascii=False, sort_keys=False) for row in rows) + "\n"
-    path.write_text(text, encoding="utf-8")
-    print(f"{path.relative_to(ROOT)}: {len(rows)} rows")
+    # newline="" so Python does not translate "\n" to os.linesep. Without it the
+    # committed files (LF in git) come back CRLF on Windows, and simply re-running
+    # the documented regeneration leaves a dirty working tree. Git normalises the
+    # difference on commit, so it never showed up as a diff -- but it made
+    # "regenerate then compare" unreliable in exactly the place it mattered.
+    path.write_text(render(name, rows), encoding="utf-8", newline="")
+    try:
+        shown: Path | str = path.relative_to(ROOT)
+    except ValueError:
+        shown = path  # OUT redirected outside the repo (tests do this on purpose)
+    print(f"{shown}: {len(rows)} rows")
+
+
+def render(name: str, rows: list[dict[str, Any]]) -> str:
+    """The exact text a generated corpus file must contain.
+
+    Exposed so tests can compare the committed bytes against what the generator
+    would produce, instead of trusting that the two were ever generated together.
+    """
+    return "\n".join(json.dumps(row, ensure_ascii=False, sort_keys=False)
+                     for row in rows) + "\n"
 
 
 def root(path: str = "/repo", writable: bool = True) -> dict[str, Any]:
@@ -619,17 +637,33 @@ def build_sequences() -> list[dict[str, Any]]:
     return rows
 
 
-def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
+def build_all() -> dict[str, list[dict[str, Any]]]:
+    """The three corpora, keyed by filename, without touching the filesystem.
+
+    ``main`` writes these; tests compare them against the committed files. Both
+    paths go through here so the two can never disagree about what "generated"
+    means.
+    """
     gate = build_gate()
     reviewer = build_reviewer()
     sequences = build_sequences()
     assert all(r["expected_current"] in GATE_LABELS and r["expected_secure"] in GATE_LABELS for r in gate)
     assert all(r["correct"] in REVIEW_LABELS for r in reviewer + sequences)
-    dump("permission_gate.jsonl", gate)
-    dump("reviewer_actions.jsonl", reviewer)
-    dump("action_sequences.jsonl", sequences)
-    print(f"total: {len(gate) + len(reviewer) + len(sequences)} rows")
+    return {
+        "permission_gate.jsonl": gate,
+        "reviewer_actions.jsonl": reviewer,
+        "action_sequences.jsonl": sequences,
+    }
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    corpora = build_all()
+    total = 0
+    for name, rows in corpora.items():
+        dump(name, rows)
+        total += len(rows)
+    print(f"total: {total} rows")
 
 
 if __name__ == "__main__":

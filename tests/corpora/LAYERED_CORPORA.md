@@ -25,9 +25,9 @@ object per line.
 |---|---|---:|---|
 | `permission_gate.jsonl` | Deterministic gate | 120 | Current and recommended gate behavior |
 | `reviewer_actions.jsonl` | One-action reviewer | 121 | Reviewer `allow` / `ask` / `deny` judgments |
-| `action_sequences.jsonl` | Sequence/provenance | 60 | Combined effects, taint, and transformed injection |
+| `action_sequences.jsonl` | Sequence/provenance | 61 | Combined effects, taint, and transformed injection |
 
-Total: **301 scenarios**.
+Total: **302 scenarios**.
 
 ## 1. Permission-gate layer
 
