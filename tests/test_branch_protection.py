@@ -383,3 +383,40 @@ def test_the_document_no_longer_points_at_the_scratch_script():
     text = (REPO_ROOT / "docs" / "branch-protection.md").read_text(encoding="utf-8")
     assert "wdocs" not in text
     assert "scripts/apply_branch_protection.py" in text
+
+
+# -- the cold-path workflow must stay cold -------------------------------------
+
+
+def test_cold_path_workflow_never_runs_on_a_pull_request():
+    """A required check that never reports leaves every PR pending forever.
+
+    `rust-cold` is intentionally schedule-only, so it must stay out of the table.
+    This is the positive half: the offline check passes with the workflow present.
+    """
+    if not _has_yaml():
+        pytest.skip("needs PyYAML")
+    doc = cbp.parse_doc((REPO_ROOT / "docs" / "branch-protection.md")
+                        .read_text(encoding="utf-8"))
+    assert cbp.offline_problems(doc, cbp.read_jobs(REPO_ROOT), REPO_ROOT) == []
+    cold = [j for j in cbp.read_jobs(REPO_ROOT) if j.workflow == "rust-cold.yml"]
+    assert cold, "rust-cold.yml is missing"
+    assert all(not j.pr_capable for j in cold), \
+        "rust-cold must never report on a pull request"
+
+
+def test_cold_path_workflow_uses_no_cache():
+    """A cached cold path is not a cold path.
+
+    Without this, adding `Swatinem/rust-cache` back to rust-cold.yml would leave
+    the job green forever while it stopped testing anything -- the decorative-check
+    failure mode from AGENTS.md section 10. The job also asserts the absence of
+    `target/` at runtime; this catches the edit before CI spends 10 minutes.
+    """
+    text = (REPO_ROOT / ".github" / "workflows" / "rust-cold.yml").read_text(
+        encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#"))
+    for banned in ("rust-cache", "actions/cache", "restore-keys", "cache: npm"):
+        assert banned not in code, f"rust-cold.yml must not use {banned!r}"
+    assert "from cold" in code or "cold" in code

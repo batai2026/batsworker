@@ -1,0 +1,99 @@
+# Rust cold path — proves the `rust` job in ci.yml still compiles from nothing.
+#
+# WHY THIS IS A SEPARATE WORKFLOW. `rust` in ci.yml restores `target/` from
+# Swatinem/rust-cache on every run. A green `rust` therefore proves "this
+# compiles *given the cache*", not "this compiles". AGENTS.md section 1.1 records
+# the failure that made this concrete: whisper-rs-sys's CMake build directory
+# carries absolute MSVC paths and a generator name, so restoring it onto a runner
+# whose image has rolled produces a failure the cache itself caused -- and the
+# retry then passes because the second attempt hits a cache written by a runner
+# that still matched. The last time this bit us (F-ed599eee) the fix was a salt on
+# the cache key, which only forces a rebuild on the *next* image roll. Nothing
+# exercises the cold path on a schedule, so a break of that kind sits until an
+# unrelated PR happens to miss the cache.
+#
+# HOW IT STAYS HONEST. It does not use rust-cache at all -- no restore, no save.
+# There is no key to match and no `restore-keys` fallback that could quietly turn
+# this back into a warm build. That is the whole point, so it must not be
+# "optimised" later by adding caching here: a cached cold path is not a cold path.
+#
+# NOT A REQUIRED CHECK, DELIBERATELY. It never runs on `pull_request` (see `on:`
+# below), so it cannot be in docs/branch-protection.md -- a required check that
+# never reports leaves every PR pending forever. `check_branch_protection.py
+# --offline` enforces that, and would fail if a row for this job were added.
+#
+# NOTE ON `runs-on`. The toolchain fingerprint in ci.yml exists because
+# `windows-latest` moves. This job also tracks `windows-latest`, on purpose: the
+# thing being tested is the combination the PR gate will actually see. Pinning it
+# would measure a toolchain nobody merges against.
+
+name: Rust cold path
+
+on:
+  # Weekly, Monday 04:00 UTC -- after the daily dependency audit (03:00) so the
+  # two scheduled jobs do not contend for the same runner pool.
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-cold:
+    name: rust (no cache)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Same order as ci.yml: tauri-build hard-fails when `../dist` is missing, so
+      # the SPA has to exist before any cargo command touches src-tauri. The npm
+      # cache action is deliberately not used either -- see the header.
+      - name: Build the SPA that gets bundled
+        working-directory: surfaces/gui
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - name: Assert the cache is genuinely cold
+        # Guards against the workflow being edited into something warm later. If a
+        # cache action is added above, this fails and says why.
+        shell: pwsh
+        run: |
+          $target = "surfaces/gui/src-tauri/target"
+          if (Test-Path $target) { throw "$target exists before the first cargo invocation -- this is not a cold build" }
+          if (Test-Path "stt/target") { throw "stt/target exists before the first cargo invocation -- this is not a cold build" }
+          "both target/ trees absent: the build starts from nothing"
+      - name: Locate libclang (whisper-rs bindgen)
+        # Mirrors ci.yml. LLVM ships on both windows-2022 and windows-latest; the
+        # install is the fallback, so this does not depend on an image detail.
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path (Join-Path $llvm "libclang.dll"))) {
+            choco install llvm -y --no-progress
+          }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Clippy from cold (the actual assertion)
+        # `--locked` for the same reason ci.yml gives: without it cargo rewrites the
+        # lock inside the runner, and the committed lock that osv-scanner scores is
+        # never the one that compiled.
+        working-directory: surfaces/gui/src-tauri
+        shell: pwsh
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test the STT sidecar from cold
+        shell: pwsh
+        run: cargo test --locked --manifest-path stt/Cargo.toml
+      - name: Report what the cold build cost
+        if: always()
+        shell: pwsh
+        run: |
+          # Informational, not an assertion: a cold build taking far longer than the
+          # ~3m27s recorded in F-ed599eee (job 135267771803) is a signal that the
+          # image or the dependency tree grew, not a failure of this job.
+          "cold build finished at $(Get-Date -Format o)"
