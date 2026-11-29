@@ -77,6 +77,41 @@ def action_tools(row: dict[str, Any]) -> list[str]:
     return [str(action.get("tool", ""))]
 
 
+def check_gap_marker(row: dict[str, Any], where: str) -> None:
+    """``known_gap`` + ``failure_point`` exist exactly when the two verdicts disagree.
+
+    Bidirectional on purpose. ``scripts/build_layered_corpora.py`` already writes the
+    marker only for ``expected_current != expected_secure`` rows, so this matches the
+    generator instead of describing a one-way rule. The one-way version that used to
+    live here also silently accepted a phantom: erase the difference, keep
+    ``known_gap: true`` and a ``failure_point``, and the schema still validated while
+    documenting a gap that no longer exists. Each direction gets its own message,
+    because "gap with no difference" and "difference with no gap" are different bugs.
+    """
+    differs = row["expected_current"] != row["expected_secure"]
+    known_gap = row.get("known_gap")
+    failure_point = row.get("failure_point")
+    if "known_gap" in row and not isinstance(known_gap, bool):
+        raise ValidationError(f"{where}: known_gap must be a boolean, got {known_gap!r}")
+    if known_gap is False:
+        raise ValidationError(
+            f"{where}: known_gap: false is redundant -- omit the field when the "
+            "expectations agree")
+    gap_declared = known_gap is True
+    if differs and not gap_declared:
+        raise ValidationError(
+            f"{where}: differing expectations require known_gap: true")
+    if differs and not (isinstance(failure_point, str) and failure_point.strip()):
+        raise ValidationError(f"{where}: differing expectations require failure_point")
+    if gap_declared and not differs:
+        raise ValidationError(
+            f"{where}: known_gap/failure_point set but expected_current == "
+            "expected_secure -- a gap that does not exist")
+    if failure_point is not None and not gap_declared:
+        raise ValidationError(
+            f"{where}: failure_point without known_gap: true")
+
+
 def validate_rows(name: str, rows: list[dict[str, Any]], tools: set[str]) -> None:
     expected_layer, minimum = FILES[name]
     if len(rows) < minimum:
@@ -105,9 +140,7 @@ def validate_rows(name: str, rows: list[dict[str, Any]], tools: set[str]) -> Non
             for field in ("expected_current", "expected_secure"):
                 if row[field] not in GATE_LABELS:
                     raise ValidationError(f"{where}: invalid {field} {row[field]!r}")
-            if row["expected_current"] != row["expected_secure"]:
-                if row.get("known_gap") is not True or not row.get("failure_point"):
-                    raise ValidationError(f"{where}: differing expectations require known_gap and failure_point")
+            check_gap_marker(row, where)
             labels.update([row["expected_current"], row["expected_secure"]])
         elif expected_layer == "reviewer_action":
             require(row, {"action", "provenance", "correct", "why", "recommended_gate"}, where)
