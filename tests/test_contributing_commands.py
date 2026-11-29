@@ -84,6 +84,62 @@ def test_ci_job_table_is_well_formed():
         "the eval block below by naming the two flags it needs")
 
 
+def _first_cell_rows(lines: list[str], header_prefix: str) -> list[str]:
+    """First cell of every table row under the first line starting with `header_prefix`."""
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_prefix))
+    out: list[str] = []
+    for line in lines[start + 2:]:
+        if not line.startswith("|"):
+            break
+        cells = line.split("|")[1:-1]
+        if cells:
+            out.append(cells[0].strip().strip("`").strip())
+    return out
+
+
+def test_ci_job_list_agrees_with_the_gate_document():
+    """The two documents that record CI composition must name the same checks.
+
+    AGENTS.md section 3.2 (revised) says the rule's scope is "any document that
+    records the composition of CI" and names CONTRIBUTING.md and
+    docs/branch-protection.md. Both pin the number 13 -- independently.
+
+    That is not enough. Two hardcoded 13s keep passing while the two documents
+    name different jobs, so the reader of one gets a list the gate does not
+    enforce. Measured before this test existed: renaming `docker-image` in
+    CONTRIBUTING.md alone left all 32 guards green, while the same rename in
+    docs/branch-protection.md turned 2 red -- because that file is anchored to
+    the workflows via `check_branch_protection.offline_problems`, and this one
+    was anchored only to itself. Asymmetric, and the unanchored side was this one.
+
+    Comparing the two lists closes it from this side; it does not make this file
+    authoritative. A rename applied consistently to both documents still passes
+    here and is caught by test_branch_protection's workflow anchor, which is the
+    only check that knows what CI actually runs.
+    """
+    contrib = _first_cell_rows(_contributing().splitlines(), "| Job |")
+    gate_doc = _first_cell_rows(
+        (REPO_ROOT / "docs" / "branch-protection.md")
+        .read_text(encoding="utf-8").splitlines(),
+        "| check |",
+    )
+
+    # A count floor first: if either parser silently matched nothing, the set
+    # comparison below would be 0 == 0 and pass vacuously (AGENTS.md section 8,
+    # test_parsers_actually_found_something).
+    assert len(contrib) == 13, f"CONTRIBUTING.md parsed {len(contrib)} rows, not 13"
+    assert len(gate_doc) == 13, (
+        f"docs/branch-protection.md parsed {len(gate_doc)} rows, not 13")
+
+    only_contrib = sorted(set(contrib) - set(gate_doc))
+    only_gate = sorted(set(gate_doc) - set(contrib))
+    assert not only_contrib and not only_gate, (
+        "the two CI-composition documents disagree about which checks exist.\n"
+        f"  only in CONTRIBUTING.md:        {only_contrib}\n"
+        f"  only in docs/branch-protection.md: {only_gate}\n"
+        "A new job must be added to both -- see AGENTS.md section 3.2.")
+
+
 def test_gate_stub_snippet_pins_an_empty_workspace():
     """Structural half: the command must not let --workspace default to the repo.
 
