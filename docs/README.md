@@ -67,6 +67,9 @@ New to the codebase? Read in roughly this order:
 | [app-tsx-refactor.md](design/app-tsx-refactor.md) | App.tsx refactor: 16 extracted hooks, patterns, verification, remaining clusters |
 | [egress-and-openshell.md](design/egress-and-openshell.md) | Egress policy server + OpenShell sandbox executor + container image (v0.3.1 alignment) |
 | [maturity-assessment-2026-11-08.md](maturity-assessment-2026-11-08.md) | 项目成熟度评估报告（2026-11-08）：0.93/1.0，已完成项清单 + 剩余缺口 + 归档记录 |
+| [maturity-assessment-2026-11-14.md](maturity-assessment-2026-11-14.md) | 项目成熟度评估报告（2026-11-14）：0.95/1.0，Windows GBK 解码崩溃修复（F-2f26082f）落到 26 个 `subprocess` 调用点 + GBK 字节回归测试 |
+| [maturity-assessment-2026-11-23.md](maturity-assessment-2026-11-23.md) | 项目成熟度评估报告（2026-11-23）：0.95/1.0，独立核验前两期自评无虚高，并列出 3 项过程性未收口（已于 11-29 全部收口） |
+| [maturity-assessment-2026-11-29.md](maturity-assessment-2026-11-29.md) | 项目成熟度评估报告（2026-11-29）：0.97/1.0，11-23 的 5 个缺口全部收口；发现并修复 CONTRIBUTING 的 `gate-stub` 命令本地必红（F-1e4351fd） |
 
 ## Repository process
 
