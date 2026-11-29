@@ -2,7 +2,7 @@
 
 > 评估对象：`batai2026/batsworker`（derived from `andrewyng/openworker` 0.2.1）
 > 评估基线：**本机完整套件 2472 passed / 9 skipped**（71 分 58 秒，非抽样）+ 远端 API 实读 + 逐条变异验证
-new" string="true">> 前次评估：2026-11-23 自评（0.95，工作副本，未提交——本评估的逐条核验见 §二，不引用其数字）
+> 前次评估：2026-11-23 自评（0.95，工作副本，未提交——本评估的逐条核验见 §二，不引用其数字）
 
 ## 一、结论
 
@@ -19,8 +19,8 @@ AGENTS.md §2.1 要求的形态。本轮**没有再发现阻塞级缺陷**，但
 | 5 个已列缺口 | 全部 open | **5/5 CLOSED**（脚本逐条判定） | 收口 |
 | 分支保护 | "文档断言，未实读" | **live API 实读：13 required / strict=true / enforce_admins=true，零漂移** | 从"声称"升级为"实测" |
 | 测试基线 | 本地 107 passed（8 文件）+ 引用 CI | **本地全量 2472 passed / 9 skipped** | 从抽样升级为全量 |
-| 门禁判别力 | 上一期未验证 | **4 个新增门禁做变异测试，全部转红** | 新增证据 |
-| 新增缺陷 | — | **1 处**（CONTRIBUTING 的 gate-stub 命令本地必红 + 污染工作区） | 已修 + 已加断言 |
+| 门禁判别力 | 上一期未验证 | **5 个新增门禁做变异测试，全部转红** | 新增证据 |
+| 新增缺陷 | — | **2 处**（CONTRIBUTING 的 gate-stub 命令本地必红 + 污染工作区；SECURITY.md 同一批编辑留下的碎片已入库） | 已修 + 已加断言 |
 
 ## 二、11-23 断言逐条核验
 
@@ -47,8 +47,9 @@ AGENTS.md §2.1 要求的形态。本轮**没有再发现阻塞级缺陷**，但
 | eval `--check-baseline` | 把 `baseline.json` 的 turn 1 期望字节 +50000 | **exit 3**，`bytes_drift` |
 | `test_tauri_acl.py` 三表一致性 | 仓库内建断言（既有） | 源码/两表/前端四向比对，0==0==0 被 `test_parsers_actually_found_something` 钉住 |
 | `test_contributing_commands.py`（本轮新增） | 把 CONTRIBUTING 的 gate-stub 命令改回旧写法 | **2 failed**（结构 + 执行两半都红） |
+| `test_no_tool_artefacts.py`（本轮新增） | 把 `new" string="true">` 注回 `SECURITY.md:167` 的真实位置 | **exit 1**，点名该文件；还原后 3 passed |
 
-四个都是"改坏即红、改好即绿"，不是一个方向的表演。
+五个都是"改坏即红、改好即绿"，不是一个方向的表演。
 
 ## 四、缺口与风险
 
@@ -67,7 +68,7 @@ python -m coworker.eval.matrix --case evals/ci-case --stub --check-baseline
 - `matrix` 的 `--workspace` 默认是 cwd。payload 内嵌 workspace 路径 + `git status` + 近期提交
   + 每轮时钟，于是**字节漂移 33065**，本地 exit 3（`bytes_drift`）——照文档做的人会以为自己的
   改动弄坏了 gold case。
-new" string="true">- 该命令把 case 的 `workspace/notes.txt` 落到**仓库根**。`matrix` 不清空目标目录（`_apply_seed`
+- 该命令把 case 的 `workspace/notes.txt` 落到**仓库根**。`matrix` 不清空目标目录（`_apply_seed`
   只用 `write_bytes` / `mkdir(exist_ok=True)` 覆盖），所以这个未跟踪文件会一直留着，只能手工删。
   CI 用 `${{ runner.temp }}` 的空目录，从未触发。
 
@@ -87,6 +88,22 @@ that export is scanned but not installed from"。现在 `ci.yml` 的 `lock-consi
 `check_lock_consistency.py`，让这种漂移**到不了绿色 PR**（变异测试已证）。这句是诚实的负面披露，
 方向没错，但结论已不成立——按 AGENTS.md §2.2 "豁免条目的数字要现算"，披露也该现算。本轮已改写为
 现状（并保留"它为什么存在"的历史，因为盲区本身是教训，不是噪音）。无测试锁定这段文字，改动不触发门禁。
+
+**3（本轮发现并已修）同一批编辑在 `SECURITY.md:167` 也留下了碎片，而它已经被提交。**
+`new" string="true">` 出现在清单项 `(3) CI installs requirements-dev.lock…` 的行首，把这一段从
+有序列表项变成了一段以乱码开头的普通文字。它落在**同一个 PR 里**、就在 `CONTRIBUTING.md`
+同一类故障的旁边——两个文件、同一句话、同一个来源。
+
+为什么第 2 条（只盯 CONTRIBUTING 表格）没抓住它：那个守卫是**按文件**写的，断言的是
+"gate-stub 这一行的形状对不对"，不是"这份文件还是不是一个文档"。同一批坏字符换个文件
+落地，它一个字都不会说。这正是 AGENTS.md §10 的形态在"文件"这个维度上的重演：
+检查的作用域比故障的作用域窄，就等于没有检查。
+
+处置：新增 `tests/test_no_tool_artefacts.py`，**全仓跟踪文件中**搜两种签名
+（`string="true"`/`string="false"`，以及行首 `new"`），并对反引号内的**提及**豁免——
+文档讲解这个故障本身（本文件、`test_contributing_commands.py:66` 的注释）不应该被判红。
+反向验证：把碎片重新注入 `SECURITY.md` 的真实位置 → 守卫 exit 1 并点名该文件；
+还原 → 3 passed。
 
 ### 观察项
 

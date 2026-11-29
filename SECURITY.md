@@ -164,7 +164,7 @@ actually automated today — stated plainly, gaps included:
 - Not covered, three ways: (1) Python is scanned through `uv.lock`, so an environment
   resolved from `pyproject.toml` while ignoring the lockfile is outside the scan; (2)
   `uv.lock` includes dev and optional extras, so it overstates what actually ships;
-new" string="true">  (3) CI installs `requirements-dev.lock`, which is `uv export`ed from `uv.lock` by
+  (3) CI installs `requirements-dev.lock`, which is `uv export`ed from `uv.lock` by
   hand — a lock that drifts from that export is scanned but not installed from. That
   drift is caught rather than trusted: `scripts/check_lock_consistency.py` (in the
   `lock-consistency` job) re-exports `uv.lock` and fails the build if either installed
