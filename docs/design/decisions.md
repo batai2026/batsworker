@@ -55,6 +55,7 @@
 | 2026-08-24 | The `_display` sidecar survives reload but is never provider-visible | `coworker/engine.py:181` |
 | 2026-08-24 | A question's captured answer counts as evidence for exactly that question's scope | `coworker/engine.py:1846` |
 | 2026-08-24 | Reviewer: agent's captured question shown WITH the reply | `coworker/reviewer.py:239` |
+| 2026-11-29 | **React 19 migration deferred, not abandoned** — the GUI stays on `react@^18.3.1` for now. `F-7ec6ebf6` was closed with reason "cannot install", which was an environment failure, not a ruling; this replaces it with an actual decision and a review date. The blockers are the companion pins, not React itself: `@types/react@^18.3.3` and `@types/react-dom@^18.3.0` must move together with it, and `@testing-library/react@^16.3.3` gates the render-path tests. No React-18-removed API appears in the GUI source (`ReactDOM.render`, `findDOMNode`, `unmountComponentAtNode`, `defaultProps` — 0 hits), so this is a scheduling deferral, not a compatibility wall. **Revisit 2027-02-01**, or earlier if a security advisory lands against `react@18`, in which case the deferral is void and the upgrade becomes the fix. | `surfaces/gui/package.json:20` |
 
 ## Incident-driven decisions
 
