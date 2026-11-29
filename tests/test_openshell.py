@@ -117,7 +117,7 @@ def test_openshell_runs_with_fake_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(_sp, "run", _fake_cli(calls))
 
     ex = OpenShellExecutor(workspace=tmp_path)
-    res = ex.run("echo hi", timeout=5)
+    res = ex.run("echo hi", timeout=_shell_timeout.REAL_SHELL_TIMEOUT)
     assert res["sandboxed"] is True
     assert "sandboxed-ok" in res.get("output", "")
     assert res["exit_code"] == 0
@@ -139,7 +139,7 @@ def test_openshell_create_argv_uses_real_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(_sp, "run", _fake_cli(calls))
 
     ex = OpenShellExecutor(workspace=tmp_path, image="site/image:latest")
-    res = ex.run("echo hi", timeout=5)
+    res = ex.run("echo hi", timeout=_shell_timeout.REAL_SHELL_TIMEOUT)
     assert res["sandboxed"] is True
 
     create = next(c for c in calls if c[1:3] == ["sandbox", "create"])
@@ -171,7 +171,7 @@ def test_openshell_site_policy_path_is_used(tmp_path, monkeypatch):
     policy.write_text("version: 1\nnetwork_policies: {}\n")
 
     ex = OpenShellExecutor(workspace=tmp_path, policy=str(policy))
-    ex.run("echo hi", timeout=5)
+    ex.run("echo hi", timeout=_shell_timeout.REAL_SHELL_TIMEOUT)
     create = next(c for c in calls if c[1:3] == ["sandbox", "create"])
     assert create[10] == str(policy)
 
