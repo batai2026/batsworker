@@ -60,6 +60,30 @@ def _gate_stub_snippet() -> str:
     return hits[0]
 
 
+def test_ci_job_table_is_well_formed():
+    """Every `What CI runs` row starts with a table pipe.
+
+    This exists because a malformed edit once wrote `new" string="true">` in
+    front of the `gate-stub` row: the row stopped being a table row, and every
+    snippet-based test kept passing because they only read fenced blocks. A
+    broken table is invisible to a parser that never looks at tables.
+    """
+    lines = _contributing().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| Job |"))
+    rows: list[str] = []
+    for line in lines[start + 2:]:
+        if not line.startswith("|"):
+            break
+        assert line.startswith("| `"), f"malformed CI table row: {line[:80]!r}"
+        rows.append(line)
+    assert len(rows) == 13, f"expected the 13 required checks, found {len(rows)}"
+    stub = [line for line in rows if "`gate-stub`" in line]
+    assert len(stub) == 1, "the gate-stub row is missing from the CI table"
+    assert "COWORKER_STATE_DIR" in stub[0], (
+        "the CI table still advertises the bare gate-stub command; it points at "
+        "the eval block below by naming the two flags it needs")
+
+
 def test_gate_stub_snippet_pins_an_empty_workspace():
     """Structural half: the command must not let --workspace default to the repo.
 

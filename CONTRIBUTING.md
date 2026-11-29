@@ -59,7 +59,7 @@ here *and* in that file — both documents record the same set.
 | `gui-unit-windows` | same | Vitest on Windows, where quote/encoding breakage differs |
 | `gui-e2e` | `npm run e2e` | Hermetic Playwright: mocked `/v1` and WebSocket, no model or network |
 | `rust` | `cargo clippy --all-targets -- -D warnings`, `cargo test --manifest-path stt/Cargo.toml` | Builds the SPA first; `-D warnings` means clippy lints fail the build |
-new" string="true">| `gate-stub` | `python -m coworker.eval.matrix --case evals/ci-case --stub --check-baseline` (needs an empty `--workspace` + `COWORKER_STATE_DIR` — see the eval block below) | Deterministic stub eval baseline; real-model matrix is manual (`workflow_dispatch`) |
+| `gate-stub` | `python -m coworker.eval.matrix --case evals/ci-case --stub --check-baseline` (needs an empty `--workspace` + `COWORKER_STATE_DIR` — see the eval block below) | Deterministic stub eval baseline; real-model matrix is manual (`workflow_dispatch`) |
 | `new-vulnerabilities / osv-scan` | `osv-scanner` against the PR's added vulns | Dependency delta — fails only on advisories the PR *adds*, not the accepted backlog |
 | `suppression-register` | `python scripts/check_suppressions.py --check-expiry 30` + register drift + `python scripts/check_branch_protection.py --offline` | Dead/stale `osv-scanner.toml` exemptions, expiry within 30 days, the expiry register matching config, and `docs/branch-protection.md` matching what the workflows can actually report |
 
