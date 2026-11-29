@@ -21,7 +21,7 @@ deadline before the marker arrived. Nothing was broken; the machine was busy.
 
 Why a constant AND a retry
 --------------------------
-The constant raises the ceiling to ``REAL_SHELL_TIMEOUT`` (30s = 2.4x the worst
+The constant raises the ceiling to ``REAL_SHELL_TIMEOUT`` (30s = 2.36x the worst
 contended spawn observed) so a normal-but-loaded runner passes on the first try.
 
 The retry covers the remaining tail: a runner can be oversubscribed far beyond 2x,
@@ -43,7 +43,11 @@ from __future__ import annotations
 from typing import Any, Callable
 
 # Ceiling for "start a real shell and run one trivial command", not a sleep.
-# 30s leaves 2.4x headroom over the worst contended spawn measured above.
+# 30s clears the >= 2.3x floor AGENTS.md section 1.2 sets over the worst contended
+# spawn measured above (30 / 12.70 = 2.36x). An earlier version of this comment
+# rounded that up to a multiple the constant did not reach, and nothing noticed
+# because no test read it; tests/test_shell_timeout.py::test_the_stated_ratio_is_true
+# now parses this claim and derives the ratio instead of trusting the prose.
 REAL_SHELL_TIMEOUT = 30.0
 
 
