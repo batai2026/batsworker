@@ -650,7 +650,25 @@ def check_baseline(
 # -- CLI ----------------------------------------------------------------------
 
 
+def _force_utf8_stdout() -> None:
+    """Make the report printable regardless of the console's codepage.
+
+    The matrix prints CJK labels and markup like ``tools\u2260`` / ``\u0394-22``.
+    On a Windows console (cp1252, or cp936 under a Chinese locale) stdout's
+    encoder raises UnicodeEncodeError *while printing the report* -- after the
+    gate has already computed its verdict. The process then dies with exit 1,
+    which on CI is indistinguishable from a real cell failure. The gate must
+    never be made to look red by a print statement.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: Optional[list[str]] = None) -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(
         prog="coworker.eval.matrix",
         description="用录制轨迹跑「模型 × harness」矩阵评测",

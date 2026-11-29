@@ -132,8 +132,12 @@ that export is scanned but not installed from"。现在 `ci.yml` 的 `lock-consi
 1. **合入本 PR**（`CONTRIBUTING.md` 修复 + 执行型测试 + `SECURITY.md` 披露更新 + 本评估）。
 2. 把 `rust-cold` 的跑动记录进一份"最近一次冷编译"小节，让 §1.1 的盲区可被追问。
 3. `F-974b63c8` 的安装验证（需人工装包，助手侧不能起第二实例）。
-4. 决定 11-23 评估是否入库：它引用 10 条 `[[IgnoredVulns]]`、3 个当年就不存在的行号，且是对内容的
-   断言——提交它需要先修正（本次未提交，因为它会让 `pytest tests` 变红）。
+4. 决定 11-23 评估是否入库：它引用 10 条 `[[IgnoredVulns]]`（实为 6 条）、3 个行号已不成立，且对内容作了断言。
+   **更正**：先前写的是"提交它会让 `pytest tests` 变红"，这**没有验证过**。本轮核查了
+   `tests/` 里所有 `glob`/`rglob` 用法，**没有任何测试枚举 `docs/` 下的文件**；逐个
+   `docs/` 读取方（`test_suppressions.py`、`test_external_findings.py`、`test_branch_protection.py`）
+   都只读自己那一份。所以它会入库的理由是**内容不准确**，不是"会让门禁转红"。
+   一个未经验证的断言写进评估里，正是 §10 批评的东西。
 
 ## 附：本评估的核对方式与局限
 
@@ -145,4 +149,6 @@ that export is scanned but not installed from"。现在 `ci.yml` 的 `lock-consi
 - **变异验证**写在仓外临时目录，不污染仓库；每个变异都先跑未改版本确认通过（否则"改坏即红"无意义）。
 - **未覆盖**：`.msi` 安装后的运行时行为（需要人工装包）、真实模型矩阵（按设计为 `workflow_dispatch`）、
   以及 `dist/` `node_modules/` 等 git 忽略目录。
+- **核对过但没写进正文的**：`tests/` 中无一处枚举 `docs/`，所以 11-23 评估文件**不会**让门禁转红——
+  它不被提交的理由是内容不准确，若写成"会让测试红"就是未经核实的断言（已在 §六.4 更正）。
 - 本文所有文件路径与行号均为本轮实际读取所得。
