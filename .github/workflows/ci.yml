@@ -96,6 +96,13 @@ jobs:
           pip install -e . --no-deps
       - name: Test
         run: pytest tests -q --cov --cov-report=term
+      # AGENTS.md 11.2.1: the mutation runner is what proves a check has
+      # discriminating power, so the runner's own reverse-verification has to run
+      # too -- otherwise "7/7 mutations caught" is a number in a commit message.
+      # Linux 3.12 only: it takes ~75s and proves nothing about the interpreter.
+      - name: Verify the mutation runner catches its own mutants
+        if: matrix.python-version == '3.12'
+        run: python scripts/verify_mutation_harness.py --root .
 
   # Windows: catch platform-only failures (time.tzset, UTF-8 decoding, PowerShell
   # shell semantics) that the Linux CI can never see. The two known Windows failures
