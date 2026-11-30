@@ -42,21 +42,21 @@ than a quiet improvement.
 
 ### The 13 required checks
 
-| check | job time | what it protects |
-|---|---|---|
-| `lint` | 0m09s | ruff over `coworker tests scripts` |
-| `typecheck` | 0m58s | mypy ratchet (`tools/typecheck.py`) |
-| `gate-stub` | 0m33s | eval baseline (deterministic stub case) |
-| `new-vulnerabilities / osv-scan` | 0m29s | dependency delta — fails only on vulns the PR *adds* |
-| `suppression-register` | 0m05s | dead/stale `osv-scanner.toml` exemptions + expiry register drift |
-| `gui-unit` | 0m32s | vitest |
-| `gui-unit-windows` | 1m25s | vitest on Windows |
-| `docker-image` | 1m01s | image builds + isolation self-check |
-| `rust` | 1m44s | `cargo` build/test with `--locked` |
-| `gui-e2e` | 4m10s | Playwright |
-| `pytest (3.15)` | 4m17s | test suite on the shipped interpreter |
-| `pytest (3.12)` | 5m14s | test suite on the floor interpreter |
-| `pytest-windows` | 12m50s | test suite on Windows |
+| check | job time | on push | what it protects |
+|---|---|---|---|
+| `lint` | 0m09s | runs | ruff over `coworker tests scripts` |
+| `typecheck` | 0m58s | runs | mypy ratchet (`tools/typecheck.py`) |
+| `gate-stub` | 0m33s | runs | eval baseline (deterministic stub case) |
+| `new-vulnerabilities / osv-scan` | 0m29s | replacement: `push-delta` | dependency delta — fails only on vulns the PR *adds* |
+| `suppression-register` | 0m05s | runs | dead/stale `osv-scanner.toml` exemptions + expiry register drift |
+| `gui-unit` | 0m32s | runs | vitest |
+| `gui-unit-windows` | 1m25s | runs | vitest on Windows |
+| `docker-image` | 1m01s | runs | image builds + isolation self-check |
+| `rust` | 1m44s | runs | `cargo` build/test with `--locked` |
+| `gui-e2e` | 4m10s | runs | Playwright |
+| `pytest (3.15)` | 4m17s | runs | test suite on the shipped interpreter |
+| `pytest (3.12)` | 5m14s | runs | test suite on the floor interpreter |
+| `pytest-windows` | 12m50s | runs | test suite on Windows |
 
 Wall clock is set by `pytest-windows` at ~13 min; every other job finishes inside
 ~5.5 min in parallel.
@@ -69,13 +69,43 @@ Wall clock is set by `pytest-windows` at ~13 min; every other job finishes insid
 `.github/workflows/dependency-audit.yml` but guarded by
 `if: github.event_name == 'push'` / `== 'schedule'`. **A required check that never
 reports on a pull request leaves the PR permanently pending** and blocks every
-merge forever. They stay advisory on PRs by design; `push-delta` still blocks the
-push to `main`.
+merge forever. They stay advisory on PRs by design. `push-delta` is the one of the
+three that matters for a commit landing on `main`: it reports there, and the `on push`
+column below is what keeps that claim honest. It is not required, so what it does on
+a push is *report* (see "What covers a push to `main`" for what that does and does
+not mean).
 
 `suppression-register` sits in the same workflow but is guarded the other way —
 `if: github.event_name != 'schedule'` — so it does report on pull requests, and is
 therefore required. Its guard excludes only the scheduled cron, where the full backlog
 scan already evaluates the same file.
+
+### What covers a push to `main`
+
+The `on push` column is not decoration. A required check that cannot run on a push
+gives no signal at all for whatever lands on `main` — it only sees the PR. So each
+row says either that the check itself reports on a push (`runs`) or which job stands
+in for it (`replacement: <job id>`).
+
+Exactly one required check cannot report on a push: `new-vulnerabilities / osv-scan`
+is guarded `if: github.event_name == 'pull_request'` (`dependency-audit.yml:132`),
+so it produces nothing when a commit lands on `main`. `push-delta` is what covers
+that push: it scans the base tree and the pushed tree with the same scanner and the
+same OSV data, and fails only on findings the push introduced
+(`dependency-audit.yml:213–282`). It is deliberately *not* required — it never
+reports on a PR, and requiring it would block every merge.
+
+Both halves of that sentence used to be believed rather than checked. `--offline`
+now derives push reachability from the same YAML it uses for the PR question: a
+table that says `runs` for a check whose job is guarded off push fails, a
+`replacement:` naming a job that does not exist fails, a replacement that itself
+does not run on push fails, and a check with no `on push` cell at all fails.
+
+Note what this does **not** claim: coverage of a push means the job runs and reports,
+not that it blocks a direct push to `main`. Enforcing that is branch protection's
+job — and with `enforce_admins: true` and `required_pull_request_reviews: null`,
+an admin *can* still push to `main` directly, in which case `push-delta` reports
+but blocks nothing.
 
 `docker` and `Release` workflows trigger on `push` / tags only — nothing to
 require on a PR.

@@ -62,14 +62,23 @@ delete_branch_on_merge: false
 
 ### The {count} required checks
 
-| check | job time | what it protects |
-|---|---|---|
+| check | job time | on push | what it protects |
+|---|---|---|---|
 {rows}
 """
 
 
-def make_doc(checks, strict="false", admins="true", auto="true", count=None) -> str:
-    rows = "\n".join(f"| `{c}` | 0m00s | fixture |" for c in checks)
+def make_doc(checks, strict="false", admins="true", auto="true", count=None,
+             push=None) -> str:
+    """A synthetic branch-protection document.
+
+    ``push`` maps a check name to its `on push` cell; anything not named defaults
+    to ``runs``, because most fixture jobs do report on a push. Tests that care
+    about the cell pass it explicitly.
+    """
+    push = dict(push or {})
+    rows = "\n".join(
+        f"| `{c}` | 0m00s | {push.get(c, 'runs')} | fixture |" for c in checks)
     return DOC_TEMPLATE.format(
         count=count if count is not None else len(checks),
         strict=strict, admins=admins, auto=auto, rows=rows,
@@ -122,6 +131,10 @@ PUSH_ONLY_WORKFLOW = textwrap.dedent("""\
         if: github.event_name != 'schedule'
         runs-on: ubuntu-latest
         steps: [{run: echo}]
+      full-backlog:
+        if: github.event_name == 'schedule'
+        runs-on: ubuntu-latest
+        steps: [{run: echo}]
     """)
 
 FIXTURE_CHECKS = [
@@ -132,6 +145,12 @@ FIXTURE_CHECKS = [
     "suppression-register",
 ]
 
+#: The reusable workflow is guarded off push, so its fixture doc row must say what
+#: covers the push instead of claiming it runs.
+FIXTURE_PUSH = {
+    "new-vulnerabilities / osv-scan": "replacement: push-delta",
+}
+
 
 @pytest.fixture()
 def tree(tmp_path: Path) -> Path:
@@ -141,7 +160,7 @@ def tree(tmp_path: Path) -> Path:
     (wf / "dependency-audit.yml").write_text(PUSH_ONLY_WORKFLOW, encoding="utf-8")
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "branch-protection.md").write_text(
-        make_doc(FIXTURE_CHECKS), encoding="utf-8")
+        make_doc(FIXTURE_CHECKS, push=FIXTURE_PUSH), encoding="utf-8")
     return tmp_path
 
 
@@ -223,6 +242,206 @@ def test_matrix_expansion_matches_the_names_github_reports(tree: Path):
     # The interpolating form must be substituted, not left as the raw expression:
     # a required check documented as `pytest (${{ matrix.x }})` never reports.
     assert not any("${{" in c for c in contexts)
+
+
+# -- push coverage --------------------------------------------------------------
+#
+# The rule: every required check must either run on a push to main or name a job
+# that does. The defect it was written for was found on main on 2026-11-30 --
+# `new-vulnerabilities / osv-scan` is required but guarded
+# `if: github.event_name == 'pull_request'`, and the document claimed in prose
+# that `push-delta` stood in. Nothing checked that sentence; deleting
+# `push-delta` would have left the sentence standing.
+
+def _push_problems(tree: Path, doc_text: str | None = None):
+    path = tree / "docs" / "branch-protection.md"
+    if doc_text is not None:
+        path.write_text(doc_text, encoding="utf-8")
+    doc = cbp.parse_doc(path.read_text(encoding="utf-8"))
+    return cbp.push_coverage_problems(doc, cbp.read_jobs(tree))
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_correct_fixture_tree_has_push_coverage(tree: Path):
+    """The baseline half, for the same reason as the offline baseline: without it
+    a rule that flags everything would satisfy the mutation tests below."""
+    assert _push_problems(tree) == []
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_the_reusable_workflow_is_resolved_through_its_caller(tree: Path):
+    """`new-vulnerabilities / osv-scan` matches no job's context -- the caller
+    reports as bare `new-vulnerabilities` and the inner name lives in someone
+    else's YAML. An exact-name lookup silently skips the one row that most needs
+    the push check, so this pins the resolution itself."""
+    doc = cbp.parse_doc((tree / "docs" / "branch-protection.md").read_text(encoding="utf-8"))
+    jobs = cbp.read_jobs(tree)
+    matches = [j for j in jobs
+               if j.reusable and "new-vulnerabilities / osv-scan".startswith(f"{j.context} / ")]
+    assert len(matches) == 1
+    assert matches[0].push_reachable is False
+    # And the doc must carry the cell for that very name, not just for the caller.
+    assert doc.push["new-vulnerabilities / osv-scan"] == "replacement: push-delta"
+    # And the rule must actually reach that row: twist its cell and it must fire.
+    problems = _push_problems(tree, make_doc(FIXTURE_CHECKS))  # all default to `runs`
+    assert any("`new-vulnerabilities / osv-scan`" in p and "says it runs on push" in p
+               for p in problems), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_claiming_runs_on_push_for_a_pr_guarded_job_is_caught(tree: Path):
+    """Mutation: say the reusable workflow runs on push. It is guarded off push."""
+    problems = _push_problems(tree, make_doc(FIXTURE_CHECKS))
+    assert any("`new-vulnerabilities / osv-scan` says it runs on push" in p
+               and "cannot" in p for p in problems), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_replacement_naming_a_missing_job_is_caught(tree: Path):
+    """Mutation: `replacement: push-deltaa`. A typo leaves the claim pointing at
+    nothing, which reads exactly like coverage in the table."""
+    problems = _push_problems(
+        tree, make_doc(FIXTURE_CHECKS, push={"new-vulnerabilities / osv-scan":
+                                             "replacement: push-deltaa"}))
+    assert any("the replacement is a name, not a check" in p for p in problems), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_replacement_that_itself_cannot_run_on_push_is_caught(tree: Path):
+    """Mutation: point the replacement at `full-backlog`, which is schedule-only.
+    The table would then name a stand-in that cannot stand in."""
+    problems = _push_problems(
+        tree, make_doc(FIXTURE_CHECKS, push={"new-vulnerabilities / osv-scan":
+                                             "replacement: full-backlog"}))
+    assert any("job `full-backlog` is guarded off push" in p for p in problems), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_replacement_that_does_run_on_push_is_caught_when_the_check_does_too(
+        tree: Path):
+    """The other direction: `replacement: push-delta` on a job that already runs
+    on push is a stale cell, and stale cells are how the doc drifts."""
+    problems = _push_problems(
+        tree, make_doc(FIXTURE_CHECKS, push={"lint": "replacement: push-delta"}))
+    assert any("`lint` says a replacement covers its push" in p for p in problems), problems
+
+
+def test_replacement_must_be_reachable_on_every_job_sharing_that_id():
+    """Job ids are unique per *file*, but one id can appear more than once after
+    matrix expansion (`pytest` is two entries in this repo). A replacement named
+    by id is only a replacement if every job carrying that id reports on a push;
+    a lookup that keeps one Job per id silently answers from whichever entry it
+    kept.
+
+    This is built directly from `Job` values rather than from YAML on purpose:
+    matrix legs share one `if:`, so the workflows here cannot produce the split
+    on their own. The lookup still must not depend on that coincidence.
+    """
+    def job(n: int, reachable: bool):
+        return cbp.Job(workflow="ci.yml", job_id="pytest", context=f"pytest ({n})",
+                       pr_capable=True, reusable=False, push_reachable=reachable)
+
+    # The row under test must resolve, so its caller has to be present: a reusable
+    # workflow reports as `<caller> / <inner name>` and is reached through it.
+    caller = cbp.Job(workflow="dependency-audit.yml", job_id="new-vulnerabilities",
+                     context="new-vulnerabilities", pr_capable=True, reusable=True,
+                     push_reachable=False)
+    jobs = [caller, job(3.12, False), job(3.15, True)]  # the reachable leg is last
+    doc = cbp.parse_doc(make_doc(FIXTURE_CHECKS, push={
+        "new-vulnerabilities / osv-scan": "replacement: pytest"}))
+    problems = cbp.push_coverage_problems(doc, jobs)
+    assert any("`pytest`" in p and "nothing covers it" in p for p in problems), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_empty_push_cell_is_reported_as_missing_not_as_malformed(tree: Path):
+    """A blank cell is an unanswered question, not a typo. Reporting it as
+    `unreadable ('')` would describe the wrong defect."""
+    doc_text = make_doc(FIXTURE_CHECKS, push=FIXTURE_PUSH).replace(
+        "| `lint` | 0m00s | runs |", "| `lint` | 0m00s |  |")
+    problems = _push_problems(tree, doc_text)
+    lint = [p for p in problems if "`lint`" in p]
+    assert any("has no 'on push' cell" in p for p in lint), problems
+    assert not any("unreadable" in p and "`lint`" in p for p in lint), problems
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_dropping_the_push_column_entirely_is_caught(tree: Path):
+    """Mutation: delete the column. Every row then has no answer, and the rule
+    must say so once per check rather than passing quietly."""
+    doc_text = make_doc(FIXTURE_CHECKS, push=FIXTURE_PUSH).replace(
+        "| check | job time | on push | what it protects |",
+        "| check | job time | what it protects |")
+    problems = _push_problems(tree, doc_text)
+    assert len([p for p in problems if "has no 'on push' cell" in p]) == len(FIXTURE_CHECKS)
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_an_unreadable_guard_fails_closed(tree: Path):
+    """`if: github.event_name == 'push' && inputs.x` is not a shape this reads.
+    The answer must be 'unknown', and unknown must not count as coverage --
+    otherwise a guard someone could not parse silently becomes a green check."""
+    wf = tree / ".github" / "workflows" / "dependency-audit.yml"
+    wf.write_text(wf.read_text(encoding="utf-8").replace(
+        "if: github.event_name == 'push'",
+        "if: github.event_name == 'push' && inputs.x"), encoding="utf-8")
+    jobs = {j.job_id: j for j in cbp.read_jobs(tree)}
+    assert jobs["push-delta"].push_reachable is None
+    assert any("may or may not run on push" in p for p in _push_problems(tree)), \
+        _push_problems(tree)
+
+
+# -- the CLI must actually wire the rules in ------------------------------------
+#
+# Every test above calls a predicate directly. That is what let a real gap hide:
+# the push rule could be perfect and `main()` could simply never call it, and the
+# suite would stay green while the CI step passed too. `--offline` is the entry
+# point the workflow runs, so it gets tested at that level, not through the
+# functions it happens to call.
+
+import io  # noqa: E402
+import contextlib  # noqa: E402
+
+
+def _cli(tree: Path, *extra: str) -> tuple[int, str]:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        code = cbp.main(["--root", str(tree), "--offline", *extra])
+    return code, buf.getvalue()
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_cli_is_green_on_the_correct_tree(tree: Path):
+    code, out = _cli(tree)
+    assert code == 0, out
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_cli_reports_push_problems_through_main(tree: Path):
+    """A defect only the push rule can see, driven through the real entry point.
+
+    Deleting the `push_coverage_problems` call from `main()` must break this. The
+    predicate tests above would not notice -- they call the function themselves.
+    """
+    path = tree / "docs" / "branch-protection.md"
+    path.write_text(make_doc(FIXTURE_CHECKS), encoding="utf-8")  # all claim `runs`
+    code, out = _cli(tree)
+    assert code == 1, out
+    assert "new-vulnerabilities / osv-scan" in out
+    assert "says it runs on push" in out, out
+
+
+@pytest.mark.skipif(not _has_yaml(), reason="needs PyYAML")
+def test_cli_json_payload_carries_the_push_verdicts(tree: Path):
+    """The JSON arm is what a caller would parse; the push answer has to be in it
+    or the rule is invisible to anything but the printed prose."""
+    code, out = _cli(tree, "--json")
+    assert code == 0, out
+    import json
+    payload = json.loads(out)
+    assert payload["doc"]["push"]["new-vulnerabilities / osv-scan"] == \
+        "replacement: push-delta"
+    assert payload["offline"]["push_problems"] == []
 
 
 # -- document parsing -----------------------------------------------------------

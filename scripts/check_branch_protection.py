@@ -41,6 +41,27 @@ Both directions matter and both are pinned by tests, because each direction is a
 different way for the gate to be wrong: the first leaves a real check
 unenforced, the second blocks every merge.
 
+THE SAME QUESTION HAS A SECOND HALF, AND IT USED TO GO UNASKED. The rule above
+only asks what a check means *on a pull request*. ``new-vulnerabilities /
+osv-scan`` is required, and it is guarded ``if: github.event_name ==
+'pull_request'`` -- so it reports nothing at all for a commit that lands on
+``main``. What covers that push is ``push-delta``, and the doc said so only in a
+sentence of prose. Nobody had asserted it: delete ``push-delta`` and the
+sentence would still read as coverage. So each required row now carries an
+``on push`` column, and it is checked in both directions as well:
+
+  * ``runs``          -- the check itself must report on a push;
+  * ``replacement: X`` -- the check must NOT report on a push, and job ``X`` must
+    exist and must itself report on a push.
+
+A guard the parser cannot fully read answers None and fails closed: "I do not
+know" is never counted as coverage.
+
+This is about whether the push is *observed*, not whether it can be *blocked*.
+``enforce_admins: true`` with no required reviews still lets an admin push to
+``main`` directly; ``push-delta`` would report on that push and block nothing.
+Enforcement is branch protection's business, and the doc says so.
+
 WHAT THIS DOES NOT DO. It does not decide whether a given check is *worth*
 requiring. That is a judgement, and it is written down per row in the doc. It
 also does not apply anything -- see ``scripts/apply_branch_protection.py``, which
@@ -91,6 +112,18 @@ SETTING_ROWS = {
 #: soon as its checks finish.
 REPO_FLAGS = ("allow_auto_merge", "delete_branch_on_merge")
 
+#: Header label of the column that says what covers `main` when a required check
+#: cannot run on a push. Matched case-insensitively against the table header,
+#: never by position, so reordering the columns cannot make the parse read the
+#: wrong cell and call it coverage.
+PUSH_COLUMN = "on push"
+
+#: The value that means "this check itself reports on a push".
+RUNS = "runs"
+
+#: Prefix for "this check cannot run on a push, and `<job>` is what stands in".
+REPLACEMENT_PREFIX = "replacement:"
+
 
 # -- document -------------------------------------------------------------------
 
@@ -103,10 +136,23 @@ class Doc:
     settings: dict[str, bool]
     headline: int | None
     flags: dict[str, bool] = field(default_factory=dict)
+    #: check name -> what covers `main` when that check cannot run on a push.
+    #: ``RUNS`` means the check itself reports on push; ``replacement:<job>``
+    #: means it is guarded off push and that job is the thing standing in.
+    push: dict[str, str] = field(default_factory=dict)
 
 
 def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _cell_text(text: str) -> str:
+    """A table cell's content, with markdown emphasis and backticks stripped.
+
+    ``replacement: `push-delta` `` and ``replacement:push-delta`` are the same
+    claim; the doc will be written the readable way.
+    """
+    return text.replace("**", "").replace("`", "").replace("*", "").strip()
 
 
 def _bool(text: str) -> bool | None:
@@ -129,6 +175,10 @@ def parse_doc(text: str) -> Doc:
     checks: list[str] = []
     settings: dict[str, bool] = {}
     headline: int | None = None
+    push: dict[str, str] = {}
+    #: Index of the "runs on push" column in the required-checks table, learned
+    #: from that table's header row. None means the table does not have one.
+    push_col: int | None = None
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -138,11 +188,21 @@ def parse_doc(text: str) -> Doc:
         if len(cells) < 2:
             continue
         first = cells[0]
+        if first.replace("*", "").strip().lower() == "check":
+            # Header row of the required-checks table. Locating the column by
+            # name (not by position) is what lets cells be reordered without
+            # the parse silently reading the wrong one.
+            for i, label in enumerate(cells):
+                if label.replace("*", "").strip().lower() == PUSH_COLUMN:
+                    push_col = i
+            continue
         m = re.fullmatch(r"`(.+?)`", first)
         if m and len(cells) >= 3:
             name = m.group(1).strip()
             if name and name not in checks:
                 checks.append(name)
+                if push_col is not None and push_col < len(cells):
+                    push[name] = _cell_text(cells[push_col])
             continue
         label = first.replace("*", "").strip()
         if label == "required checks":
@@ -164,7 +224,7 @@ def parse_doc(text: str) -> Doc:
                     settings[key] = parsed
 
     return Doc(checks=tuple(checks), settings=settings, headline=headline,
-               flags=parse_repo_flags(text))
+               flags=parse_repo_flags(text), push=push)
 
 
 def doc_problems(doc: Doc) -> list[str]:
@@ -215,9 +275,18 @@ class Job:
     context: str  # what GitHub reports as the required check's name
     pr_capable: bool
     reusable: bool = False
+    #: Three-valued on purpose: True/False when the YAML answers the question,
+    #: None when it does not. ``False`` and ``None`` must not collapse -- the
+    #: first is "this check cannot run on a push", the second is "I do not know",
+    #: and only the first may be reported as coverage.
+    push_reachable: bool | None = True
 
 
 GUARD_RE = re.compile(r"github\.event_name\s*(==|!=)\s*'([a-z_]+)'")
+#: What may remain once the understood guard atoms are removed: the expression
+#: wrappers and the boolean connectives. Anything else means part of the guard
+#: was not read, and an unread guard must not be answered from its readable half.
+GUARD_RESIDUE_OK = re.compile(r"^(?:[\s()!]|\$?\{\{|\}\}|\|\||&&)*$")
 
 #: A matrix key interpolated into the job name, e.g. `pytest (${{ matrix.python-version }})`.
 MATRIX_EXPR_RE = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
@@ -256,6 +325,83 @@ def _contexts(job: dict, job_id: str) -> list[str]:
     return [name]
 
 
+def _workflow_triggers(workflow_doc: dict) -> set[str] | None:
+    """The event names this workflow triggers on, or None if unreadable.
+
+    ``on`` is the one key YAML cannot round-trip cleanly: an unquoted ``on:``
+    parses as the boolean True, which is why ``doc.get("on", doc.get(True))``
+    exists everywhere in this module.
+
+    None means "cannot tell", and the callers treat it as such. Guessing here
+    would be the same mistake as the drift this script was written for.
+    """
+    triggers = workflow_doc.get("on", workflow_doc.get(True))
+    if isinstance(triggers, str):
+        return {triggers}
+    if isinstance(triggers, list):
+        return {str(t) for t in triggers}
+    if isinstance(triggers, dict):
+        return {str(k) for k in triggers}
+    return None
+
+
+def _guards(job: dict) -> tuple[list[tuple[str, str]], bool]:
+    """Event-name guards in ``if:``, as (operator, event) pairs, plus 'saw unread'.
+
+    Only the simple shapes are understood:
+
+    * ``github.event_name == 'push'``
+    * ``github.event_name != 'schedule'``
+    * a ``||`` / ``&&`` combination of the above
+
+    Anything *left over* after removing those atoms -- a variable, a
+    ``contains(...)``, an unparseable sub-expression -- sets ``unread`` so the
+    caller can refuse rather than answer from part of a guard.
+
+    This used to test only "were any atoms found", which reported
+    ``github.event_name == 'push' && inputs.x`` as a clean push guard: the atom
+    matched, the tail was never looked at, and the job was claimed reachable. A
+    guard you only half understood is not one you can rank on.
+    """
+    text = str(job.get("if") or "")
+    pairs = [(m.group(1), m.group(2)) for m in GUARD_RE.finditer(text)]
+    residue = GUARD_RE.sub(" ", text)
+    unread = bool(text) and not GUARD_RESIDUE_OK.match(residue)
+    return pairs, unread
+
+
+def _reachable(workflow_doc: dict, job: dict, event: str) -> bool | None:
+    """Can this job report a conclusion for ``event``?
+
+    True/False, or None when the answer cannot be derived from the YAML.
+
+    The order matters and mirrors GitHub: a workflow that does not trigger on the
+    event produces no job at all, so the workflow gate is asked first; only then
+    does a job-level ``if:`` get a say. Asking in the other order would report
+    ``if: github.event_name == 'push'`` in a tag-only workflow as push-reachable.
+    """
+    triggers = _workflow_triggers(workflow_doc)
+    if triggers is None:
+        return None
+    if event not in triggers:
+        return False
+
+    pairs, unread = _guards(job)
+    if unread:
+        return None
+    if not pairs:
+        return True
+
+    # Evaluated against `event`. A conjunction is the reason this cannot stop at
+    # the first admitting arm: `event_name != 'schedule' && event_name != 'tag'`
+    # admits a push on every arm, while `... && event_name == 'pull_request'`
+    # rejects it -- and both come back as pairs here.
+    is_and = "&&" in str(job.get("if") or "")
+    answers = [((guarded == event) if op == "==" else (guarded != event))
+               for op, guarded in pairs]
+    return all(answers) if is_and else any(answers)
+
+
 def _pr_capable(workflow_doc: dict, job: dict) -> bool:
     """Can this job report a conclusion on a *pull request*?
 
@@ -267,21 +413,8 @@ def _pr_capable(workflow_doc: dict, job: dict) -> bool:
     is empty on PRs) is out of reach of a static read; the live check is what
     settles those, which is why it exists.
     """
-    guard = GUARD_RE.search(str(job.get("if") or ""))
-    if guard:
-        op, event = guard.group(1), guard.group(2)
-        if op == "==":
-            return event == "pull_request"
-        return event != "pull_request"  # `!= 'x'` reports on everything but x
-
-    triggers = workflow_doc.get("on", workflow_doc.get(True))
-    if isinstance(triggers, str):
-        return triggers == "pull_request"
-    if isinstance(triggers, list):
-        return "pull_request" in triggers
-    if isinstance(triggers, dict):
-        return "pull_request" in triggers
-    return False
+    answer = _reachable(workflow_doc, job, "pull_request")
+    return bool(answer)  # None (undeterminable) keeps the historical False
 
 
 def read_jobs(root: Path) -> list[Job]:
@@ -307,7 +440,8 @@ def read_jobs(root: Path) -> list[Job]:
             for context in contexts:
                 jobs.append(Job(workflow=path.name, job_id=job_id,
                                 context=context, pr_capable=_pr_capable(doc, job),
-                                reusable=bool(calls)))
+                                reusable=bool(calls),
+                                push_reachable=_reachable(doc, job, "push")))
     return jobs
 
 
@@ -362,6 +496,135 @@ def offline_problems(doc: Doc, jobs: list[Job], root: Path) -> list[str]:
             f"{WORKFLOWS.as_posix()}: no job was found that reports on pull "
             "requests; the workflow parse is wrong, not the gate"
         )
+    return problems
+
+
+def push_coverage_problems(doc: Doc, jobs: list[Job]) -> list[str]:
+    """Every required check must either run on a push or say what stands in.
+
+    The defect this exists for, found on main on 2026-11-30:
+    ``new-vulnerabilities / osv-scan`` is required, and
+    ``dependency-audit.yml`` guards it ``if: github.event_name == 'pull_request'``,
+    so it cannot report on a push. The document then claimed, in prose, that
+    ``push-delta`` was what stood in -- a sentence nothing checked. Delete
+    ``push-delta`` and the document would still say it.
+
+    "Push coverage" is a **claim**, so the check asks the YAML rather than
+    believing the table:
+
+    * a check whose job cannot report on a push must record what covers `main`
+      instead, and that job must itself be push-reachable;
+    * a check whose job *can* report on a push may say so (``runs``) and is
+      caught if the YAML disagrees;
+    * a check whose job reachability cannot be derived fails closed, because
+      "I do not know" is not coverage.
+    """
+    problems: list[str] = []
+    by_context: dict[str, list[Job]] = {}
+    for job in jobs:
+        by_context.setdefault(job.context, []).append(job)
+
+    #: job id -> every job carrying that id. A list, not a single job: job ids are
+    #: only unique *within* a workflow, and `pytest` already appears twice in
+    #: ci.yml (one per matrix leg). Collapsing to one entry would let a
+    #: replacement named `pytest` be judged on whichever leg came last.
+    by_job: dict[str, list[Job]] = {}
+    for job in jobs:
+        by_job.setdefault(job.job_id, []).append(job)
+
+    def jobs_for(name: str) -> list[Job]:
+        """The jobs behind a required check name.
+
+        A reusable workflow reports as ``<caller job id> / <inner job name>``, and
+        the inner name is not in this repo's YAML, so ``new-vulnerabilities /
+        osv-scan`` must resolve through its caller. Getting this wrong made the
+        one row that most needed the push check -- the PR-only reusable workflow
+        -- silently skip it, which is why this mirrors ``offline_problems``
+        instead of doing an exact lookup.
+        """
+        exact = by_context.get(name)
+        if exact:
+            return exact
+        return [j for j in jobs
+                if j.reusable and name.startswith(f"{j.context} / ")]
+
+    for name in doc.checks:
+        match = jobs_for(name)
+        if not match:
+            # offline_problems already reports a name no job produces; repeating
+            # it here would double-count one defect as two.
+            continue
+        claimed = doc.push.get(name)
+        reachable = [j.push_reachable for j in match]
+
+        # One message for both "no column" and "empty cell": to a reader they are
+        # the same statement -- the table did not answer -- and splitting them
+        # into an "unreadable value ('')" error would report a missing value as a
+        # malformed one. The parse keeps '' distinct from absent below only so
+        # this message can stay accurate.
+        if not claimed:
+            problems.append(
+                f"{DOC.as_posix()}: `{name}` has no '{PUSH_COLUMN}' cell -- the "
+                "table does not say whether this check covers a push to `main`"
+            )
+            continue
+
+        if claimed == RUNS:
+            if not any(r is True for r in reachable):
+                state = "cannot" if any(r is False for r in reachable) else \
+                    "may or may not"
+                problems.append(
+                    f"{DOC.as_posix()}: `{name}` says it runs on push, but the "
+                    f"workflow says it {state} -- the document is claiming "
+                    "coverage that does not exist"
+                )
+            continue
+
+        if claimed.startswith(REPLACEMENT_PREFIX):
+            if any(r is True for r in reachable):
+                job = next(j for j in match if j.push_reachable is True)
+                problems.append(
+                    f"{DOC.as_posix()}: `{name}` says a replacement covers its "
+                    f"push, but {WORKFLOWS.as_posix()}/{job.workflow} job "
+                    f"`{job.job_id}` does report on push -- the cell is stale"
+                )
+                continue
+            stand_in = claimed[len(REPLACEMENT_PREFIX):].strip()
+            if not stand_in:
+                problems.append(
+                    f"{DOC.as_posix()}: `{name}` says `{REPLACEMENT_PREFIX}` with "
+                    "nothing after it -- no job is named"
+                )
+                continue
+            candidates = by_job.get(stand_in)
+            if not candidates:
+                problems.append(
+                    f"{DOC.as_posix()}: `{name}` names `{REPLACEMENT_PREFIX}{stand_in}`, "
+                    f"but no job `{stand_in}` exists in {WORKFLOWS.as_posix()} -- "
+                    "the replacement is a name, not a check"
+                )
+            elif not all(j.push_reachable is True for j in candidates):
+                # Every job sharing the id has to be push-reachable. A replacement
+                # that names an id carried by two jobs is only a replacement if
+                # both of them report on a push; otherwise half of the pushes that
+                # name claims to cover are unwatched.
+                bad = next(j for j in candidates if j.push_reachable is not True)
+                state = "is guarded off push" if bad.push_reachable is False \
+                    else "may or may not run on push"
+                problems.append(
+                    f"{DOC.as_posix()}: `{name}` names `{stand_in}` as the "
+                    f"replacement covering its push, but "
+                    f"{WORKFLOWS.as_posix()}/{bad.workflow} job `{stand_in}` "
+                    f"{state} -- so nothing covers it"
+                )
+            continue
+
+        problems.append(
+            f"{DOC.as_posix()}: `{name}` has an unreadable '{PUSH_COLUMN}' cell "
+            f"({claimed!r}) -- expected {RUNS!r} or "
+            f"{REPLACEMENT_PREFIX!r}<job id>"
+        )
+
     return problems
 
 
@@ -505,7 +768,8 @@ def main(argv: list[str] | None = None) -> int:
     live_view: Live | None = None
     report: dict[str, object] = {
         "doc": {"checks": list(doc.checks), "settings": doc.settings,
-                "headline": doc.headline, "flags": doc.flags},
+                "headline": doc.headline, "flags": doc.flags,
+                "push": doc.push},
         "offline": None,
         "live": None,
         "problems": problems,
@@ -518,9 +782,16 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"error: cannot read {WORKFLOWS.as_posix()}/: {exc}\n")
             return 2
         offline = offline_problems(doc, jobs, root)
+        # The push arm is the second half of the same question: the first asks
+        # "does every PR-reporting job gate a merge", this one asks "does every
+        # gated check still mean something on the push that lands". They share
+        # one parse so they cannot disagree about which job reports what.
+        push = push_coverage_problems(doc, jobs)
         problems.extend(offline)
+        problems.extend(push)
         offline_count = len(jobs)
-        report["offline"] = {"jobs": len(jobs), "problems": offline}
+        report["offline"] = {"jobs": len(jobs), "problems": offline,
+                             "push_problems": push}
 
     if args.live:
         tok = token()
