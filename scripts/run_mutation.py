@@ -499,6 +499,43 @@ VALIDATOR_ARMS = (
 )
 
 
+# The push-coverage rule (AGENTS.md 10.5). Two mutants on *different layers* on
+# purpose: arm A breaks the call site in `main()` and leaves the rule perfect, arm
+# B breaks the rule and leaves the call site alone. A test file that only called
+# `push_coverage_problems()` directly would be green on A -- the rule would be
+# correct, the gate would check nothing.
+PUSH_COVERAGE_ARMS = (
+    Arm(
+        id="unwire-from-main",
+        kind=MUTANT,
+        description="main() stops calling the push-coverage rule",
+        pattern="        push = push_coverage_problems(doc, jobs)\n",
+        replacement="        push = []  # mutation: rule never runs\n",
+        why="AGENTS.md 10.5: a perfect rule that main() never calls is a gate that "
+            "checks nothing, and function-level unit tests cannot see it",
+    ),
+    Arm(
+        id="rule-returns-nothing",
+        kind=MUTANT,
+        description="the rule itself is reduced to `return []`",
+        pattern="def push_coverage_problems(doc: Doc, jobs: list[Job]) -> list[str]:\n",
+        replacement=("def push_coverage_problems(doc: Doc, jobs: list[Job]) -> list[str]:\n"
+                     "    return []  # mutation: verdicts never produced\n"),
+        why="the `on push` column becomes prose again: every claim about push "
+            "coverage passes unexamined",
+    ),
+    Arm(
+        id="harmless-comment",
+        kind=CONTROL,
+        description="add a comment that violates nothing",
+        pattern="def push_coverage_problems(doc: Doc, jobs: list[Job]) -> list[str]:\n",
+        replacement=("def push_coverage_problems(doc: Doc, jobs: list[Job]) -> list[str]:\n"
+                     "    # mutation control: no instruction changed\n"),
+        why="if this turns the suite red, every CAUGHT above means nothing",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
     Target(
         id="dockerfile_build_lock",
@@ -513,6 +550,13 @@ TARGETS: tuple[Target, ...] = (
         tests=("tests/test_corpus_gap_marker.py",),
         arms=VALIDATOR_ARMS,
         rationale="the biconditional added by PR #92",
+    ),
+    Target(
+        id="push_coverage_rule",
+        path="scripts/check_branch_protection.py",
+        tests=("tests/test_branch_protection.py",),
+        arms=PUSH_COVERAGE_ARMS,
+        rationale="AGENTS.md 10.5: a rule wired into a function but not into main()",
     ),
 )
 
