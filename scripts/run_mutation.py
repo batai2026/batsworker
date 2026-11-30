@@ -1,0 +1,521 @@
+"""Run mutation arms against a test file and refuse to report a vacuous pass.
+
+Why this exists (F-9a097c54)
+----------------------------
+AGENTS.md section 10 says a check that cannot distinguish "fixed" from "unfixed"
+is decoration. The check that enforces it here is a *mutation arm*: rewrite the
+code the test protects, run the test, and require it to go red. That is a real
+verification -- but only if the rewrite actually landed.
+
+On 2026-11-30 it did not, and the harness reported success anyway. A multi-line
+pattern written with `\n` was matched against a Dockerfile whose 76 line endings
+are all `\r\n`, so `str.replace()` changed nothing, `mutated == pristine`, and the
+arm did `continue`d past its assertion. The output looked like five `[caught]`
+lines; one of them was a skipped arm wearing the same clothes.
+
+So the three rules below are enforced by construction rather than by discipline:
+
+1. **Line endings are normalised before matching.** Callers write patterns in LF
+   form; the file is read, matched and written in LF; the original newline style
+   is restored on the way out. Matching a CRLF file with an LF pattern can only
+   produce a no-op disguised as a mutation.
+2. **A mutation that does not change the bytes is a failure, not a skip.** It is
+   reported as `miss` and it fails the run. "The mutant never landed" and "the
+   test is blind" are the same amount of evidence, which is none.
+3. **Each arm declares the pytest outcome it expects.** A mutant must be caught
+   (non-zero exit); a control -- a change that violates nothing -- must stay
+   green. Without the control arm, N caught mutants say nothing: a test suite
+   that is red on any edit also catches N mutants while being useless. A control
+   that goes red is reported as `overred`.
+
+What this script does NOT do
+----------------------------
+It does not know what to break. Composing the mutants for a given test file is
+reasoning about that test's contract; keeping that out of here is deliberate, so
+this file stays small enough to be verified itself. See
+`tests/test_mutation_harness.py` for the reverse verification of *this* runner.
+
+Usage:
+    python scripts/run_mutation.py --root .
+    python scripts/run_mutation.py --root . --list
+    python scripts/run_mutation.py --root . --only dockerfile_build_lock
+
+Exit 0 when every arm behaved as required (mutants caught, controls green) *and*
+every target file was restored byte-for-byte, 1 when any arm misbehaved or the
+tree could not be restored, 2 on unreadable input.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Sequence
+
+# ---------------------------------------------------------------------------
+# Data model
+# ---------------------------------------------------------------------------
+
+MUTANT = "mutant"
+CONTROL = "control"
+
+CAUGHT = "caught"        # a mutant the test noticed          -> required
+MISSED = "missed"        # a mutant the test did not notice   -> failure
+MISS = "miss"            # the mutation never changed a byte  -> failure
+GREEN = "green"          # a control that stayed green        -> required
+OVERRED = "overred"      # a control that went red            -> failure
+
+REQUIRED = {MUTANT: CAUGHT, CONTROL: GREEN}
+
+# What each synthetic target is allowed to contain, as a crude sanity net: a
+# target whose two files share no line at all is probably mis-wired. Cheap, and
+# it catches the "I pointed the arm at the wrong file" mistake.
+_MIN_ANCHOR_LINES = 2
+
+
+@dataclass(frozen=True)
+class Arm:
+    """One mutation: find this text, replace it, run the tests, expect an outcome."""
+
+    id: str
+    kind: str                     # MUTANT | CONTROL
+    description: str
+    pattern: str                  # LF form; leading whitespace is significant
+    replacement: str
+    why: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in (MUTANT, CONTROL):
+            raise ValueError(f"arm {self.id}: kind must be mutant/control, got {self.kind!r}")
+        if not self.pattern:
+            raise ValueError(f"arm {self.id}: empty pattern")
+
+
+@dataclass(frozen=True)
+class Target:
+    """A file under mutation plus the tests that are supposed to notice."""
+
+    id: str
+    path: str                     # repo-relative
+    tests: Sequence[str]          # repo-relative test files
+    arms: Sequence[Arm]
+    rationale: str = ""
+
+    @property
+    def expected_for(self) -> dict[str, str]:
+        return {a.id: REQUIRED[a.kind] for a in self.arms}
+
+
+@dataclass
+class ArmResult:
+    arm: Arm
+    outcome: str
+    pytest_returncode: int | None
+    summary: str = ""
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome == REQUIRED[self.arm.kind]
+
+
+@dataclass
+class TargetResult:
+    target: Target
+    arms: list[ArmResult] = field(default_factory=list)
+    restored: bool = True
+    # Set when the committed tree was already red. Kept apart from `arms` because
+    # a red baseline is "these tests were failing before I touched anything", not
+    # an arm outcome -- folding it into the arm list would let it masquerade as a
+    # control that went red.
+    baseline_red: ArmResult | None = None
+
+    @property
+    def ok(self) -> bool:
+        return (self.baseline_red is None and self.restored
+                and all(a.ok for a in self.arms))
+
+
+# ---------------------------------------------------------------------------
+# File surgery -- rules 1 and 2 live here
+# ---------------------------------------------------------------------------
+
+_CRLF = re.compile(r"\r\n|\r")
+
+
+def _newline_style(raw: bytes) -> str:
+    """The file's dominant line ending, so it can be written back the same way."""
+    crlf = raw.count(b"\r\n")
+    lf = raw.count(b"\n") - crlf
+    if crlf and crlf >= lf:
+        return "\r\n"
+    return "\n"
+
+
+def read_normalised(path: Path) -> tuple[str, str]:
+    """Return (LF-normalised text, the original newline style)."""
+    raw = path.read_bytes()
+    return _CRLF.sub("\n", raw.decode("utf-8")), _newline_style(raw)
+
+
+def write_with_style(path: Path, normalised: str, style: str) -> None:
+    """Write LF text back in the file's own newline style."""
+    payload = normalised.replace("\n", style) if style != "\n" else normalised
+    path.write_bytes(payload.encode("utf-8"))
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def apply_arm(text: str, arm: Arm) -> tuple[str, str]:
+    """Apply one arm to normalised text.
+
+    Returns ``(new_text, "")`` when the text changed, or ``(text, reason)`` when it
+    did not. Rule 2: callers must treat the second case as a failure; the reason
+    string exists so the report can say *why* the mutant never landed.
+    """
+    if arm.pattern not in text:
+        return text, "pattern not found in the LF-normalised file"
+    mutated = text.replace(arm.pattern, arm.replacement, 1)
+    if mutated == text:
+        # Found, replaced, and yet identical: the replacement re-creates the
+        # pattern (e.g. pattern == replacement, or a no-op substitution).
+        return text, "replacement reproduced the original bytes"
+    return mutated, ""
+
+
+# ---------------------------------------------------------------------------
+# Running the tests
+# ---------------------------------------------------------------------------
+
+_PYTEST_TALLY = re.compile(r"^\s*\d+ (?:passed|failed|error)", re.M)
+_PYTEST_LINE = re.compile(r"^(?:FAILED |ERROR )?\S*::\S+$|^(?:=+ )?.*\d+ (?:passed|failed).*$", re.M)
+
+
+def summarise_pytest(output: str) -> str:
+    """The last pytest tally line, e.g. ``1 failed, 9 passed in 0.7s``."""
+    lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+    for line in reversed(lines):
+        if re.search(r"\b\d+ (?:passed|failed|error)", line):
+            return line.strip("= ").strip()
+    return lines[-1][:160] if lines else ""
+
+
+def run_pytest(tests: Iterable[str], root: Path, timeout: float = 900.0) -> tuple[int, str]:
+    """Run the target's test files. Returns (returncode, combined output)."""
+    cmd = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
+           "--no-header", *sorted(tests)]
+    env = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    try:
+        proc = subprocess.run(cmd, cwd=str(root), capture_output=True,
+                              timeout=timeout, env={**_os_environ(), **env})
+    except subprocess.TimeoutExpired:
+        return 124, f"pytest timed out after {timeout:.0f}s"
+    out = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
+    return proc.returncode, out
+
+
+def _os_environ() -> dict[str, str]:
+    import os
+    return dict(os.environ)
+
+
+def judge(arm: Arm, returncode: int) -> str:
+    """Map a pytest exit code onto the arm's expected outcome."""
+    red = returncode != 0
+    if arm.kind == MUTANT:
+        return CAUGHT if red else MISSED
+    return OVERRED if red else GREEN
+
+
+# ---------------------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------------------
+
+def run_target(target: Target, root: Path, verbose: bool = True) -> TargetResult:
+    path = root / target.path
+    result = TargetResult(target=target)
+
+    pristine_bytes = path.read_bytes()
+    pristine_sha = sha256_bytes(pristine_bytes)
+    pristine_text, style = read_normalised(path)
+
+    # Baseline: the tree as committed must be green, or neither a mutant nor a
+    # control can tell you anything. (A red baseline means "these tests were
+    # already failing", which the arm report must not launder as `caught`.)
+    rc, out = run_pytest(target.tests, root)
+    if rc != 0:
+        result.baseline_red = ArmResult(
+            arm=Arm(id="baseline", kind=CONTROL, description="committed tree",
+                    pattern="<baseline>", replacement="<baseline>"),
+            outcome=OVERRED, pytest_returncode=rc, summary=summarise_pytest(out),
+            detail="the committed tree is already red; fix that before mutating")
+        if verbose:
+            print(f"  [baseline red] rc={rc}: {summarise_pytest(out)}")
+        return result
+
+    try:
+        for arm in target.arms:
+            mutated, reason = apply_arm(pristine_text, arm)
+            if reason:
+                result.arms.append(ArmResult(arm=arm, outcome=MISS,
+                                             pytest_returncode=None, detail=reason))
+                if verbose:
+                    print(f"  [miss] {arm.id}: {reason}")
+                continue
+
+            write_with_style(path, mutated, style)
+            try:
+                rc, out = run_pytest(target.tests, root)
+            finally:
+                _restore(path, pristine_bytes)
+            outcome = judge(arm, rc)
+            result.arms.append(ArmResult(arm=arm, outcome=outcome, pytest_returncode=rc,
+                                         summary=summarise_pytest(out),
+                                         detail=arm.why))
+            if verbose:
+                print(f"  [{outcome}] {arm.id}: rc={rc} {summarise_pytest(out)}")
+    finally:
+        _restore(path, pristine_bytes)
+        result.restored = is_restored(path, pristine_sha)
+
+    return result
+
+
+def is_restored(path: Path, pristine_sha: str) -> bool:
+    """True when the file on disk is byte-identical to what it was before mutating."""
+    return sha256_bytes(path.read_bytes()) == pristine_sha
+
+
+def _restore(path: Path, pristine_bytes: bytes) -> None:
+    path.write_bytes(pristine_bytes)
+
+
+def check_anchoring(target: Target, root: Path) -> list[str]:
+    """Cheap sanity net: every arm's pattern must still be findable in the file."""
+    problems: list[str] = []
+    path = root / target.path
+    if not path.is_file():
+        return [f"{target.path}: missing"]
+    text, _ = read_normalised(path)
+    for arm in target.arms:
+        if arm.pattern not in text:
+            problems.append(f"{target.id}/{arm.id}: pattern does not occur in {target.path}")
+    for test in target.tests:
+        if not (root / test).is_file():
+            problems.append(f"{target.id}: test file {test} is missing")
+    return problems
+
+
+def report(results: Sequence[TargetResult]) -> int:
+    print()
+    print("=" * 74)
+    mutants = caught = miss = failed = green = 0
+    for tr in results:
+        flags = []
+        for ar in tr.arms:
+            if ar.arm.kind == MUTANT:
+                mutants += 1
+                if ar.outcome == CAUGHT:
+                    caught += 1
+            elif ar.outcome == GREEN:
+                green += 1
+            if ar.outcome == MISS:
+                miss += 1
+            if not ar.ok:
+                failed += 1
+                flags.append(f"{ar.arm.id}={ar.outcome}")
+        state = "ok" if tr.ok else "FAIL"
+        print(f"{state:4}  {tr.target.id:<28} {tr.target.path}")
+        if tr.baseline_red is not None:
+            print(f"        FAIL baseline red ({tr.baseline_red.pytest_returncode}): "
+                  f"{tr.baseline_red.summary}")
+            print("        -> no arm was run; the committed tree must be green first")
+            continue
+        for ar in tr.arms:
+            mark = "ok  " if ar.ok else "FAIL"
+            print(f"        {mark} {ar.arm.id:<34} {ar.outcome:<8} {ar.summary}")
+        if not tr.restored:
+            print(f"        FAIL restore: {tr.target.path} is not byte-identical")
+        if flags:
+            print(f"        -> {', '.join(flags)}")
+    print("-" * 74)
+    print(f"{caught}/{mutants} mutants caught, {green} control(s) green, "
+          f"{miss} arm(s) never landed, {failed} arm(s) misbehaved, "
+          f"{sum(1 for t in results if not t.restored)} file(s) un-restored")
+    print("=" * 74)
+    return 0 if all(t.ok for t in results) else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", default=".", help="repository root (default: .)")
+    parser.add_argument("--list", action="store_true", help="list targets and arms, run nothing")
+    parser.add_argument("--only", action="append", default=[],
+                        help="run only this target id (repeatable)")
+    args = parser.parse_args(argv)
+
+    root = Path(args.root).resolve()
+    targets = TARGETS
+
+    if args.only:
+        known = {t.id for t in targets}
+        unknown = set(args.only) - known
+        if unknown:
+            parser.error(f"unknown target id(s): {sorted(unknown)}; known: {sorted(known)}")
+        targets = [t for t in targets if t.id in args.only]
+
+    if args.list:
+        for t in targets:
+            print(f"{t.id}  ({t.path})")
+            print(f"  tests: {', '.join(t.tests)}")
+            for a in t.arms:
+                print(f"    {a.kind:<7} {a.id:<32} {a.description}")
+        return 0
+
+    print(f"root: {root}")
+    print(f"targets: {len(targets)}")
+    problems = [p for t in targets for p in check_anchoring(t, root)]
+    if problems:
+        print("\nanchoring check failed:", file=sys.stderr)
+        for p in problems:
+            print(f"  {p}", file=sys.stderr)
+        return 2
+
+    results: list[TargetResult] = []
+    for t in targets:
+        print(f"\n{t.id}: {t.path}")
+        results.append(run_target(t, root))
+    return report(results)
+
+
+# ---------------------------------------------------------------------------
+# The arms
+# ---------------------------------------------------------------------------
+#
+# Composition note: each mutant must correspond to a rule the test file actually
+# asserts, and the control must be a change that violates none. An arm whose
+# mutant "fails" because pytest cannot even collect the file is not evidence, so
+# every mutant below is a minimal edit that keeps the file syntactically valid.
+
+
+DOCKERFILE_ARMS = (
+    Arm(
+        id="revert-to-bare-pip-install",
+        kind=MUTANT,
+        description="back to `pip install .`, which re-resolves from pyproject floors",
+        pattern=(
+            'RUN pip install --no-cache-dir --require-hashes --only-binary :all: '
+            '-r requirements-build.lock \\\n'
+            '    && pip install --no-cache-dir --no-deps --no-build-isolation .'
+        ),
+        replacement='RUN pip install --no-cache-dir .',
+        why="the original defect (F-bfdc67f0): image content becomes a function of "
+            "PyPI state, not of the commit",
+    ),
+    Arm(
+        id="drop-require-hashes",
+        kind=MUTANT,
+        description="lock install without --require-hashes",
+        pattern='--require-hashes --only-binary :all:',
+        replacement='--only-binary :all:',
+        why="pip would accept a substituted artifact",
+    ),
+    Arm(
+        id="drop-only-binary",
+        kind=MUTANT,
+        description="lock install that may silently build an sdist",
+        pattern='--require-hashes --only-binary :all: -r requirements-build.lock',
+        replacement='--require-hashes -r requirements-build.lock',
+        why="a missing wheel becomes a source build needing libxml2 headers",
+    ),
+    Arm(
+        id="drop-no-deps-on-project",
+        kind=MUTANT,
+        description="project installed without --no-deps, re-resolving the graph",
+        pattern='pip install --no-cache-dir --no-deps --no-build-isolation .',
+        replacement='pip install --no-cache-dir --no-build-isolation .',
+        why="the second half of the same defect; this arm is what the first "
+            "version of the test missed because the comment above the RUN "
+            "contained the string `--no-deps`",
+    ),
+    Arm(
+        id="drop-lock-copy",
+        kind=MUTANT,
+        description="build stage stops COPYing the lock",
+        pattern='COPY pyproject.toml README.md requirements-build.lock ./',
+        replacement='COPY pyproject.toml README.md ./',
+        why="the lock name appears in the comment below, so a substring search "
+            "over the whole stage still passed",
+    ),
+    Arm(
+        id="harmless-comment",
+        kind=CONTROL,
+        description="add a comment that violates nothing",
+        pattern='WORKDIR /src\n',
+        replacement='WORKDIR /src\n# mutation control: this comment changes no instruction\n',
+        why="if this turns the suite red, the tests are brittle and the caught "
+            "counts above mean nothing",
+    ),
+)
+
+# A second target from the same family, so the runner is exercised against more
+# than one file shape: the corpus validator is a Python predicate rather than a
+# Dockerfile, and its guard reads the module directly.
+VALIDATOR_ARMS = (
+    Arm(
+        id="revert-to-one-way-rule",
+        kind=MUTANT,
+        description="restore the one-directional known_gap rule",
+        pattern=(
+            '    if gap_declared and not differs:\n'
+            '        raise ValidationError('
+        ),
+        # The one-way version only asked "difference => gap declared"; it never
+        # looked at the reverse direction. `if False` keeps the branch present
+        # (so the diff is a one-line semantic change, not a deletion that might
+        # break collection for unrelated reasons).
+        replacement=(
+            '    if False:\n'
+            '        raise ValidationError('
+        ),
+        why="PR #92's defect: a row whose two verdicts agree but which still "
+            "carries known_gap was accepted",
+    ),
+    Arm(
+        id="harmless-comment",
+        kind=CONTROL,
+        description="add a comment that violates nothing",
+        pattern='    differs = row["expected_current"] != row["expected_secure"]\n',
+        replacement=('    # mutation control: no instruction changed\n'
+                     '    differs = row["expected_current"] != row["expected_secure"]\n'),
+        why="guards against the validator's tests being red on any edit",
+    ),
+)
+
+
+TARGETS: tuple[Target, ...] = (
+    Target(
+        id="dockerfile_build_lock",
+        path="Dockerfile",
+        tests=("tests/test_dockerfile_build_lock.py",),
+        arms=DOCKERFILE_ARMS,
+        rationale="six arms, one per rule the test file asserts plus a control",
+    ),
+    Target(
+        id="corpus_gap_marker",
+        path="scripts/validate_layered_corpora.py",
+        tests=("tests/test_corpus_gap_marker.py",),
+        arms=VALIDATOR_ARMS,
+        rationale="the biconditional added by PR #92",
+    ),
+)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
