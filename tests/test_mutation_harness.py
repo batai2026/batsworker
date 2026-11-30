@@ -277,6 +277,48 @@ def test_reverse_verifier_is_in_the_repo_not_a_scratch_dir():
 
 
 # ---------------------------------------------------------------------------
+# The CI wiring must not be allowed to rot into a permanent `skipped`
+# ---------------------------------------------------------------------------
+
+def _pytest_job() -> dict:
+    import yaml
+
+    ci = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml")
+                        .read_text(encoding="utf-8"))
+    return ci["jobs"]["pytest"]
+
+
+def test_ci_runs_the_reverse_verifier_on_at_least_one_matrix_leg():
+    """A step guarded by an `if:` that no matrix leg satisfies is dead weight.
+
+    This is the AGENTS.md 1.1 shape one level down: the job is green, the step
+    says `skipped`, and nothing in the repo asserts the two conditions can ever
+    intersect. Read the matrix and evaluate the guard against it.
+    """
+    job = _pytest_job()
+    versions = [str(v) for v in job["strategy"]["matrix"]["python-version"]]
+    verifier_steps = [s for s in job["steps"]
+                      if (s.get("run") or "").strip().startswith(
+                          "python scripts/verify_mutation_harness.py")]
+    assert len(verifier_steps) == 1, (
+        f"expected exactly one reverse-verifier step, found {len(verifier_steps)}")
+    guard = verifier_steps[0].get("if") or ""
+    assert guard, "the reverse-verifier step is unguarded; pin it to one matrix leg"
+
+    satisfiable = [v for v in versions if f"'{v}'" in guard or f'"{v}"' in guard]
+    assert satisfiable, (
+        f"the guard {guard!r} names no matrix version; matrix is {versions}, "
+        "so the step would always be skipped")
+
+
+def test_ci_pytest_still_runs_the_suite():
+    """The reverse-verifier is an addition, not a replacement."""
+    job = _pytest_job()
+    runs = [s.get("run", "") for s in job["steps"]]
+    assert any("pytest tests" in r for r in runs), runs
+
+
+# ---------------------------------------------------------------------------
 # End to end: the shipped arms actually run, and their verdicts are required
 # ---------------------------------------------------------------------------
 
