@@ -18,6 +18,129 @@ upstream `aisuite` / `andrewyng/openworker` repositories, and inventing a narrat
 from commit subjects would be worse than saying so. The `baseline-20261104` tag marks
 where this fork's own release line starts.
 
+## [Unreleased]
+
+## [1.0.7] — 2026-12-01
+
+### Security
+
+- **Rust TLS stack moved off two advisory ranges.** `url` 2.5.9 and `cookie` 0.18.3 in
+  `surfaces/gui/src-tauri/Cargo.lock` close RUSTSEC-2026-0592 and RUSTSEC-2026-0594
+  (`ee9b324`, #74). The lockfile diff is 7 lines; no source change was needed.
+- **`pypdf` floored at 7.1.1** (`<8`), up from the 6.21.4 floor, closing the
+  malformed-PDF denial-of-service cluster carried over from 1.0.5 (`2507983`, #71).
+
+### Added
+
+- **A cold Rust build that actually runs.** `rust-cold.yml` rebuilds the `rust` job
+  weekly (Mondays 04:00 UTC) with no `rust-cache` at all — no restore, no save, no
+  `restore-keys` fallback. `ci.yml`'s `rust` job restores `target/` on every run, so a
+  green there only proves "compiles given the cache"; the two-times-recorded failure
+  mode (a cache carrying absolute MSVC paths onto a rolled runner image) could sit
+  until an unrelated PR happened to miss the cache. Deliberately **not** a required
+  check: it never runs on `pull_request`, and `check_branch_protection.py --offline`
+  fails if a row for it is added (`a47e136`, #84; AGENTS.md §1.1).
+- **`scripts/check_stale_branches.py`** decides whether a branch is merged by
+  comparing **content** (tree hash) rather than ancestry. Squash-merges leave a branch
+  permanently "unmerged" by `git branch --merged`, so the ancestry test both missed
+  real cleanups and threatened to delete branches whose work had landed under a
+  different commit (`c686c18`, #80).
+- **`scripts/run_mutation.py`** and `verify_mutation_harness.py` bring the mutation
+  runner in from a scratch directory and guard it (`6d753c2`, #98). A harness that reports
+  the same verdict on pristine and mutated code is decorative; the guard asserts the
+  mutated run actually differs. `ci.yml` runs it.
+
+### Changed — CI gates
+
+- **Every required check must be reachable from a push to `main`** (`651286`,
+  #99). `scripts/check_branch_protection.py` grows `_reachable(workflow, job, event)`,
+  which returns `None` for anything it cannot decide and **fails closed**; a required
+  context that a push-to-main run can never produce is now a CI failure rather than a
+  permanently-pending PR. Known boundary: it reads job-level `if:`, not step-level.
+- **Strict "up to date before merge" is back on** (`bb0b58c`, #83), and
+  `docs/branch-protection.md` is asserted against the live configuration instead of
+  being hand-maintained (`c0c4ce4`, #82). The `suppression-register` job now also fails when
+  an acceptance is **within 30 days of expiring** (`--check-expiry 30`, `76531b1`),
+  closing the window in which a lapsed exemption was only noticed after the fact.
+- **Dependabot gained a `uv` ecosystem entry**, and `scripts/check_lock_consistency.py`
+  makes the paired `requirements-*.lock` re-export mandatory on the same PR
+  (`8c2b5e7`, F-12b408df). Previously a Dependabot bump could edit `uv.lock` alone and
+  leave CI installing the stale export — green, and testing the old dependency.
+- **The full-backlog audit runs daily** (03:00 UTC) instead of weekly, and the
+  `suppression-register` gate fails on an acceptance whose advisory was **withdrawn**
+  rather than merely fixed (`9b96b9a`, `38d8b58`; #78, #79).
+
+### Changed — build and packaging
+
+- **`Dockerfile` installs from `requirements-build.lock`** with
+  `--require-hashes --only-binary :all:`, instead of letting `pip install .` re-resolve
+  from `pyproject.toml` version floors. The image now installs the same resolutions
+  `release.yml` and both packaging scripts already use (F-2fe461f8).
+- **`eval.yml` installs from the lockfile** like every other job (f957686), and the
+  requirements lockfiles carry `--hash=sha256:` pins (F-c5e5c266).
+
+### Changed — dependencies
+
+- Front-end majors that had been held back: **TypeScript 5.9.3 → 7.0.2** (#60),
+  **jsdom 25.0.1 → 31.0.1** (#61), **vitest 4.1.12 → 5.1.1** (#62), plus the
+  re-landed Dependabot minor/patch batch on current `main` (#75) and the
+  `cargo-minor-patch` group (#57).
+- `uvicorn[standard]` floor raised `>=0.27` → `>=0.54.0`; the `uv-minor-patch` group
+  bumped 9 packages. The `requirements-*.lock` exports were re-exported from the
+  resulting `uv.lock` in the same series.
+- `google/osv-scanner-action` bumped (#58).
+
+### Added — assertions
+
+Five changes in this release exist because a documented rule had no test behind it, so
+the rule could not tell "still true" from "already false". Each replaces prose with an
+executable check:
+
+- `tests/test_shell_timeout.py` asserts the §1.2 timeout census — every `timeout=` in
+  `tests/` must be classified (real subprocess / in-process wait / mock payload), and
+  the headroom constant must clear the 2.3× rule against the measured contended spawn
+  (#100, #90).
+- The two CI-composition documents (`docs/branch-protection.md` and
+  `CONTRIBUTING.md`) must name the same checks (#89).
+- Every dated assessment must be indexed, and the index is guarded against drift (#88).
+- The committed layered corpora must be the generator's output (#91), and `known_gap`
+  must be present **iff** the two independent verdicts disagree.
+- `CONTRIBUTING.md`'s `gate-stub` command now reproduces the job instead of failing.
+
+### Fixed
+
+- **Packaged builds can call the app's own commands again.** Tauri v2 needs every
+  `#[tauri::command]` declared in three places (`generate_handler!`, `build.rs`'s
+  `AppManifest::commands(&[…])`, and `capabilities/default.json`'s `allow-*` grants). At
+  `v1.0.5` all three were incomplete: `build.rs` called bare `tauri_build::build()` so no
+  `__app-acl__` manifest was generated at all, and the capability carried **0** `allow-*`
+  grants and no `remote.urls`. The packaged build serves the SPA from
+  `http://127.0.0.1:<random port>` (`bind("127.0.0.1:0")`), which a local-only capability
+  never matches, so **every** command — core ones included — was denied at runtime with no
+  error: "Select folder" silently did nothing, while the same code worked in a `--no-bundle`
+  build that serves from `tauri://localhost`. Now 22 commands are declared in all three
+  tables, the capability carries 23 `allow-*` grants plus a wildcard loopback
+  `remote.urls` (the port changes on every launch, so a literal port breaks on relaunch),
+  and `tests/test_tauri_acl.py` anchors the tables to the **source** rather than to each
+  other — a command missing from all three tables used to compare 22 == 22 == 22 and pass
+  (`92fa322`). This is the first release that can actually be operated as installed.
+- `check_stale_branches.py` reports a clean repository as "nothing to delete" rather
+  than erroring (#81).
+- The consistency tests no longer require `uv` on `PATH` (the pytest jobs do not have
+  it), which had made a green job depend on a local toolchain.
+- `fix(docker)`/`fix(docs)` for the image install and the `gate-stub` reproduction
+  above.
+
+### Changed — documentation
+
+- `docs/branch-protection.md` lists all 13 required checks, matching the live
+  configuration read back from the API (#82; the same count is now asserted).
+- The React 19 deferral is recorded as a decision with a date rather than an implicit
+  "still on 18" (#85), and the two external-endpoint findings have a home in the repo
+  (#86).
+- The picomatch withdrawal is documented where the audit trail looks, next to the
+  entry it retires (#76).
+
 ## [1.0.6] — 2026-11-19
 
 ### Added
