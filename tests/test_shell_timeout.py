@@ -34,6 +34,7 @@ sentinel dicts.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -333,3 +334,88 @@ def test_the_protected_literals_are_still_there():
         "timeout=1. That literal is the object under test, not a budget -- if it "
         "changed, the 'never raise this one' rule in AGENTS.md section 1.2 needs "
         "rewriting rather than quietly dropping.")
+
+
+# --------------------------------------------------------------------------- #
+# The census itself (the table in AGENTS.md section 1.2).
+#
+# The two guards above police one file and two exemptions. Neither notices the
+# *table* going stale, and on 2026-12-01 it was stale in the worst possible way:
+# its total still read 16 while the rows beneath it had changed. The
+# `test_openshell.py` row -- 3 sites, the only row marked "should change" -- had
+# been fully migrated to zero, and two files the table never mentioned
+# (test_net_trust.py, test_repair_installed_ca_bundle.py) had appeared in its
+# place. A total that still adds up is exactly how a drifted census survives
+# review; AGENTS.md section 2.2 says recompute, never re-read.
+#
+# This derives the census from the AST rather than from lines of text. A number
+# inside a string, comment or docstring is not a call site: a text-based count
+# written while measuring this reported 16, because it counted this very
+# module's docstring quoting the old shape (AGENTS.md section 7.2 -- matching
+# text also counts prose). That false positive is also why the table's own total
+# moved 16 -> 15 with no code change at all.
+# --------------------------------------------------------------------------- #
+
+# Every bare numeric `timeout=` call site under tests/, by file: the sorted tuple
+# of values found. Recording the *values* rather than a count is the difference
+# between noticing "a site vanished" and noticing "a 2s budget quietly became 7s"
+# -- the second leaves the row count identical, so a count-only census would pass
+# a change that is exactly the kind section 1.2 says to judge one at a time.
+TIMEOUT_CENSUS = {
+    "test_automation.py": (5.0,),                  # asyncio.wait_for, in-process event
+    "test_contributing_commands.py": (300.0,),     # subprocess.run, doc-command check
+    "test_engine.py": (5.0,),                      # threading.Barrier, in-process sync
+    "test_eval_matrix.py": (0.1, 120.0),           # matrix.run_matrix; subprocess.run
+    "test_fake_slack.py": (5.0,) * 9,              # asyncio.wait_for, in-process event
+    "test_interactions.py": (2.0,),                # asyncio.wait_for, in-process event
+    "test_net_trust.py": (5.0,),                   # socket.create_connection, loopback
+    "test_repair_installed_ca_bundle.py": (5.0,),  # socket.create_connection, loopback
+    "test_sandbox.py": (5.0, 5.0),                 # TimeoutExpired: a mocked exception
+    "test_security_workflow.py": (30.0,),          # ex.run against real Docker
+    "test_shell.py": (1.0,),                       # the object under test, not a budget
+}
+
+
+def _numeric_timeout_sites(path: Path) -> list[tuple[int, float]]:
+    """`timeout=<number>` keyword arguments actually present in the code."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[tuple[int, float]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        for kw in node.keywords:
+            if kw.arg != "timeout":
+                continue
+            val = kw.value
+            if isinstance(val, ast.Constant) and isinstance(val.value, (int, float)) \
+                    and not isinstance(val.value, bool):
+                found.append((val.lineno, float(val.value)))
+    return found
+
+
+def test_timeout_census_matches_the_tree():
+    """The census in AGENTS.md section 1.2 must equal what the code actually has.
+
+    When this fails after a new `timeout=` call site appears, the fix is to
+    *judge* the site -- real subprocess waiting, a fake exception's field, or the
+    object under test -- and record the verdict in both the table and
+    TIMEOUT_CENSUS. It is deliberately not a "no bare timeouts" rule: section 1.2
+    forbids a global replace because those three answers need different
+    treatment, and a rule that cannot tell them apart would fail on the files it
+    is meant to protect.
+    """
+    actual: dict[str, tuple[float, ...]] = {}
+    for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
+        sites = _numeric_timeout_sites(path)
+        if sites:
+            actual[path.name] = tuple(sorted(v for _, v in sites))
+
+    assert actual == TIMEOUT_CENSUS, (
+        "the tests/ timeout census changed. AGENTS.md section 1.2 cites it as the "
+        "evidence behind the 'never globally replace timeout=' rule, and a drifted "
+        "census is worse than a missing one: the totals can still add up while the "
+        "rows beneath them have come to mean something else.\n"
+        f"  recorded: {TIMEOUT_CENSUS}\n"
+        f"  actual:   {actual}\n"
+        "Judge each site (real wait / fake exception / object under test), then "
+        "update the section 1.2 table and this constant in the same change.")
