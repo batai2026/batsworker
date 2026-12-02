@@ -536,6 +536,85 @@ PUSH_COVERAGE_ARMS = (
 )
 
 
+# The 2026-12-02 failure in one sentence: v1.0.7 was published with draft=false,
+# prerelease=false and all 14 assets, but `/releases/latest` still resolved to
+# v1.0.5, so every installed client was told it was up to date. No build failed,
+# no check went red -- the pointer is set by a human checkbox at publish time,
+# after every workflow has finished.
+#
+# Four mutants, one per assumption the script makes, plus a control.
+LATEST_RELEASE_ARMS = (
+    Arm(
+        id="hides-every-problem",
+        kind=MUTANT,
+        description="evaluate() reports nothing no matter what it was given",
+        pattern=("    want = newest_eligible(releases)\n"
+                 "    if want is None:\n"
+                 "        return None, [], []\n"),
+        replacement=("    want = newest_eligible(releases)\n"
+                     "    if want is None:\n"
+                     "        return None, [], []\n"
+                     "    return want, [], []  # mutation: every problem hidden\n"),
+        why="this is the entire value of the script: a checker that always says "
+            "'ok' is the 2026-12-02 incident with extra steps",
+    ),
+    Arm(
+        id="unverified-becomes-a-problem",
+        kind=MUTANT,
+        description="an unreadable manifest is reported as a pointer defect",
+        pattern=('        unverified.append(f"cannot read the served latest.json'
+                 '{detail}")\n'),
+        replacement=('        problems.append(f"cannot read the served latest.json'
+                     '{detail}")  # mutation\n'),
+        why="the bug this script had on its first live run: a CDN timeout "
+            "printed 'make v1.0.7 the latest release' while /latest already "
+            "was v1.0.7. A diagnostic that cannot separate 'I could not look' "
+            "from 'it is wrong' manufactures a wrong fix.",
+    ),
+    Arm(
+        id="counts-drafts",
+        kind=MUTANT,
+        description="drafts become eligible to be 'latest'",
+        pattern=('live = [r for r in releases if not r.get("draft") '
+                 'and not r.get("prerelease")]'),
+        replacement='live = [r for r in releases if not r.get("prerelease")]  # mutation',
+        why="a drafted-but-unpublished release is not installable; treating one "
+            "as latest would report a phantom version no client can fetch",
+    ),
+    Arm(
+        id="counts-prereleases",
+        kind=MUTANT,
+        description="prereleases become eligible to be 'latest'",
+        pattern=('live = [r for r in releases if not r.get("draft") '
+                 'and not r.get("prerelease")]'),
+        replacement='live = [r for r in releases if not r.get("draft")]  # mutation',
+        why="GitHub's definition excludes prereleases; accepting one makes the "
+            "check demand /latest serve an rc",
+    ),
+    Arm(
+        id="orders-by-published-at",
+        kind=MUTANT,
+        description="ordering key switched from created_at to published_at",
+        pattern='live.sort(key=lambda r: r.get("created_at") or "", reverse=True)',
+        replacement=('live.sort(key=lambda r: r.get("published_at") or "", '
+                     'reverse=True)  # mutation'),
+        why="GitHub sorts by created_at (the commit date, not the publication "
+            "date). On this repo's current data both keys agree, so ONLY this "
+            "arm can prove the test has power -- see "
+            "test_newest_eligible_orders_by_created_at_not_published_at",
+    ),
+    Arm(
+        id="harmless-comment",
+        kind=CONTROL,
+        description="add a comment that violates nothing",
+        pattern="def newest_eligible(releases: list[dict]) -> dict | None:\n",
+        replacement=("def newest_eligible(releases: list[dict]) -> dict | None:\n"
+                     "    # mutation control: no instruction changed\n"),
+        why="if this turns the suite red, every CAUGHT above means nothing",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
     Target(
         id="dockerfile_build_lock",
@@ -557,6 +636,16 @@ TARGETS: tuple[Target, ...] = (
         tests=("tests/test_branch_protection.py",),
         arms=PUSH_COVERAGE_ARMS,
         rationale="AGENTS.md 10.5: a rule wired into a function but not into main()",
+    ),
+    Target(
+        id="latest_release_pointer",
+        path="scripts/check_latest_release.py",
+        tests=("tests/test_latest_release.py",),
+        arms=LATEST_RELEASE_ARMS,
+        rationale=(
+            "the 2026-12-02 silent upgrade failure: v1.0.7 published while "
+            "/releases/latest still served v1.0.5, with nothing red anywhere"
+        ),
     ),
 )
 

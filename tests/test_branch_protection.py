@@ -604,6 +604,37 @@ def test_the_document_no_longer_points_at_the_scratch_script():
     assert "scripts/apply_branch_protection.py" in text
 
 
+# -- the release pointer must stay out of the table ---------------------------
+
+
+def test_release_pointer_never_runs_on_a_pull_request():
+    """`release-pointer` reads remote state a PR cannot change, so it is
+    schedule/workflow_dispatch only and must never be required.
+
+    Adding it to the required table would leave every PR pending forever, because
+    the job is guarded to never run on `pull_request` -- exactly the failure the
+    offline check was built to prevent (dependent-audit's `full-backlog` and
+    `rust-cold` share this shape).
+
+    This is the assertion that keeps the new job honest, and it fails if someone
+    later drops the schedule-only guard *and* fails to add it to the doc, or adds
+    it to the doc while it still cannot report on a PR.
+    """
+    if not _has_yaml():
+        pytest.skip("needs PyYAML")
+    jobs = cbp.read_jobs(REPO_ROOT)
+    doc = cbp.parse_doc((REPO_ROOT / "docs" / "branch-protection.md")
+                        .read_text(encoding="utf-8"))
+    assert cbp.offline_problems(doc, jobs, REPO_ROOT) == []
+
+    pointer = [j for j in jobs if j.job_id == "release-pointer"]
+    assert pointer, "the release-pointer job is missing from dependency-audit.yml"
+    assert all(not j.pr_capable for j in pointer), \
+        "release-pointer must never report on a pull request (schedule-only)"
+    assert all(j.context not in doc.checks for j in pointer), \
+        "release-pointer must not be listed as a required check"
+
+
 # -- the cold-path workflow must stay cold -------------------------------------
 
 

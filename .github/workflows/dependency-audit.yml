@@ -324,3 +324,41 @@ jobs:
       # is expiry-dated, so a stale acceptance turns this job red instead of
       # rotting quietly.
       fail-on-vuln: true
+
+  # Everything above audits dependencies. This one audits the thing those
+  # dependencies get shipped in, because that is what a user actually installs
+  # and what the updater actually reads.
+  release-pointer:
+    # Schedule and manual only. It reads remote state a pull request cannot
+    # change, so it can never be a required check -- a PR would go pending
+    # forever waiting for a run it does not trigger (same reasoning spelled out
+    # in rust-cold.yml). The drift it catches is created by a human pressing
+    # Publish, which no build-time gate can observe.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # On 2026-12-02 v1.0.7 was published normally -- draft false, prerelease
+      # false, 14 assets, a correct body -- and `/releases/latest` still
+      # resolved to v1.0.5. The cause was the "Set as the latest release"
+      # checkbox, left unchecked while publishing the draft by hand
+      # (release.yml:8-9 says "review, then publish by hand").
+      # softprops/action-gh-release had already run hours earlier, so its
+      # `make_latest` input could not apply retroactively.
+      #
+      # Consequence: every installed 1.0.5 client polled latest.json, got
+      # `"version": "1.0.5"`, and was correctly told it was up to date. A
+      # release nobody receives, with no failing check anywhere.
+      #
+      # The script compares the release GitHub should consider latest against
+      # what the endpoint actually serves, including each platform URL in
+      # latest.json. Stdlib only -- no install step.
+      - name: "The updater must point at the newest published release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/check_latest_release.py --repo "$GITHUB_REPOSITORY"
