@@ -80,6 +80,17 @@ not mean).
 therefore required. Its guard excludes only the scheduled cron, where the full backlog
 scan already evaluates the same file.
 
+`release-pointer` is the third guard shape: `if: github.event_name == 'schedule' ||
+github.event_name == 'workflow_dispatch'`, added 2026-12-02. It reads *remote* state —
+which release `github.com/<repo>/releases/latest` resolves to and what the served
+`latest.json` says — none of which a pull request can change, so requiring it would
+leave every PR pending forever. It is the only check that can catch the failure it
+exists for: on 2026-12-02 v1.0.7 was published (draft false, prerelease false, all 14
+assets present) while `/releases/latest` still served v1.0.5, because the
+"Set as the latest release" box was left unchecked when the draft was published by
+hand. Every installed 1.0.5 client was then correctly told it was up to date. No
+build-time gate can see that — it is created after the build, by a human click.
+
 ### What covers a push to `main`
 
 The `on push` column is not decoration. A required check that cannot run on a push
