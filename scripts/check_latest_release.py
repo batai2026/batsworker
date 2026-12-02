@@ -26,9 +26,14 @@ it serves carries that same version. The manifest's per-platform URLs must also
 name assets that exist in that release. All three are things the client depends
 on; any one drifting breaks upgrades.
 
-Exit 0 when the pointer agrees. Exit 1 when it does not -- the message names the
-release that should be latest and the PATCH that fix it. Exit 2 on unusable
-input (no token / network).
+Exit 0 when the pointer and the manifest agree. Exit 1 when they do not -- the
+message names the release that should be latest and the PATCH that fixes it.
+Exit 2 when the check could not be *completed*: no token, the API unreachable,
+or the pointer is right but the served manifest could not be read (e.g. a CDN
+timeout). Exit 2 must never be reported as a pointer defect -- on 2026-12-02 an
+early version did exactly that, printing "set v1.0.7 as latest" while
+`/releases/latest` already was v1.0.7. "I could not look" and "it is wrong" are
+different answers, and only one of them has a fix command.
 
 Usage:
     python scripts/check_latest_release.py
@@ -122,17 +127,27 @@ def newest_eligible(releases: list[dict]) -> dict | None:
 
 
 def evaluate(releases: list[dict], latest: dict | None,
-             manifest: dict | None) -> tuple[dict | None, list[str]]:
+             manifest: dict | None,
+             manifest_error: str = "") -> tuple[dict | None, list[str], list[str]]:
     """Pure comparison: which release should be latest, and what is wrong.
 
     Kept free of network and I/O so a test can drive it with the exact broken
     shapes we have seen -- including "v1.0.7 published but /latest still v1.0.5".
+
+    Returns ``(want, problems, unverified)``. The split matters more than it
+    looks: ``problems`` are defects that deserve exit 1 and a fix command;
+    ``unverified`` is "I could not look". Folding the second into the first is
+    how a CDN timeout turns into "set v1.0.7 as latest" -- advice that is
+    wrong, because the pointer was already correct. That happened on
+    2026-12-02 while testing this script (AGENTS.md 10: a diagnostic unable to
+    tell two failures apart is the same defect as a test unable to).
     """
     want = newest_eligible(releases)
     if want is None:
-        return None, []
+        return None, [], []
 
     problems: list[str] = []
+    unverified: list[str] = []
     got = (latest or {}).get("tag_name")
 
     if got != want["tag_name"]:
@@ -143,7 +158,11 @@ def evaluate(releases: list[dict], latest: dict | None,
             f"{got} and will not upgrade.")
 
     if manifest is None:
-        problems.append("cannot read the served latest.json")
+        # A 404 is the asset itself being gone -- a defect. Anything else
+        # (DNS, timeout, TLS, CDN) means we learnt nothing, and concluding
+        # "the pointer is wrong" from that is how the wrong fix gets applied.
+        detail = f": {manifest_error}" if manifest_error else ""
+        unverified.append(f"cannot read the served latest.json{detail}")
     else:
         expected = want["tag_name"].lstrip("v")
         if manifest.get("version") != expected:
@@ -158,7 +177,7 @@ def evaluate(releases: list[dict], latest: dict | None,
                     f"manifest platform {plat!r} points at {fname!r}, which is "
                     f"not an asset of {want['tag_name']}")
 
-    return want, problems
+    return want, problems, unverified
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,16 +200,27 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     # The manifest is what clients actually download; fetch it the same way.
+    # Distinguish "the asset is 404" (a real defect) from "the network refused"
+    # (no information). Conflating them produced a confidently wrong fix
+    # command on 2026-12-02 -- the pointer was already v1.0.7.
+    man = None
+    manifest_error = ""
     try:
         man = json.loads(_get(
             f"https://github.com/{args.repo}/releases/latest/download/latest.json",
             None, raw=True, attempts=3))
-    except Exception as exc:  # noqa: BLE001
-        print(f"::warning::could not fetch the served latest.json: "
-              f"{type(exc).__name__}: {exc}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            print("::error::the served latest.json is 404 for the release "
+                  "/releases/latest resolves to")
+        else:
+            manifest_error = f"HTTP {exc.code}"
+        man = None
+    except Exception as exc:  # noqa: BLE001 - transport level
+        manifest_error = f"{type(exc).__name__}: {exc}"
         man = None
 
-    want, problems = evaluate(releases, latest, man)
+    want, problems, unverified = evaluate(releases, latest, man, manifest_error)
 
     if want is None:
         print("no published (non-draft, non-prerelease) release found")
@@ -198,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for p in problems:
         print(f"::error::{p}")
+    for u in unverified:
+        print(f"::warning::{u}")
 
     if problems:
         print()
@@ -211,9 +243,17 @@ def main(argv: list[str] | None = None) -> int:
         print("can set it retroactively.")
         return 0 if args.dry_run else 1
 
+    pointer = f"/releases/latest -> {want['tag_name']}"
+    if unverified:
+        # The pointer agrees, but the manifest could not be read, so the
+        # client-visible half of the question is unanswered. Exit 2 means
+        # "degraded", not "broken" -- see the docstring.
+        print(f"ok: {pointer}; manifest NOT verified ({unverified[0]})")
+        return 0 if args.dry_run else 2
+
     plat = len((man or {}).get("platforms") or {})
-    print(f"ok: /releases/latest -> {want['tag_name']}; latest.json version "
-          f"{(man or {}).get('version')}; {plat} platform(s) all present")
+    print(f"ok: {pointer}; latest.json version {(man or {}).get('version')}; "
+          f"{plat} platform(s) all present")
     return 0
 
 

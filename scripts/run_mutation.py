@@ -550,13 +550,26 @@ LATEST_RELEASE_ARMS = (
         description="evaluate() reports nothing no matter what it was given",
         pattern=("    want = newest_eligible(releases)\n"
                  "    if want is None:\n"
-                 "        return None, []\n"),
+                 "        return None, [], []\n"),
         replacement=("    want = newest_eligible(releases)\n"
                      "    if want is None:\n"
-                     "        return None, []\n"
-                     "    return want, []  # mutation: every problem hidden\n"),
+                     "        return None, [], []\n"
+                     "    return want, [], []  # mutation: every problem hidden\n"),
         why="this is the entire value of the script: a checker that always says "
             "'ok' is the 2026-12-02 incident with extra steps",
+    ),
+    Arm(
+        id="unverified-becomes-a-problem",
+        kind=MUTANT,
+        description="an unreadable manifest is reported as a pointer defect",
+        pattern=('        unverified.append(f"cannot read the served latest.json'
+                 '{detail}")\n'),
+        replacement=('        problems.append(f"cannot read the served latest.json'
+                     '{detail}")  # mutation\n'),
+        why="the bug this script had on its first live run: a CDN timeout "
+            "printed 'make v1.0.7 the latest release' while /latest already "
+            "was v1.0.7. A diagnostic that cannot separate 'I could not look' "
+            "from 'it is wrong' manufactures a wrong fix.",
     ),
     Arm(
         id="counts-drafts",

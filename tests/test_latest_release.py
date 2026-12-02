@@ -65,14 +65,17 @@ HEALTHY = [
 
 
 def test_healthy_repository_has_no_problems():
-    want, problems = evaluate(HEALTHY, {"tag_name": "v1.0.7"}, manifest("1.0.7"))
+    want, problems, unverified = evaluate(
+        HEALTHY, {"tag_name": "v1.0.7"}, manifest("1.0.7"))
     assert want["tag_name"] == "v1.0.7"
     assert problems == []
+    assert unverified == []
 
 
 def test_published_but_pointer_stuck():
     """The 2026-12-02 defect: newest release published, /latest not moved."""
-    want, problems = evaluate(HEALTHY, {"tag_name": "v1.0.5"}, manifest("1.0.5"))
+    want, problems, _ = evaluate(
+        HEALTHY, {"tag_name": "v1.0.5"}, manifest("1.0.5"))
     assert want["tag_name"] == "v1.0.7"
     joined = " ".join(problems)
     assert "/releases/latest resolves to v1.0.5" in joined
@@ -102,9 +105,10 @@ def test_draft_is_never_expected_latest():
 
 def test_no_published_releases_is_not_an_error():
     rels = [rel("v1.0.7", "2026-12-01T00:00:00Z", draft=True)]
-    want, problems = evaluate(rels, None, manifest("1.0.7"))
+    want, problems, unverified = evaluate(rels, None, manifest("1.0.7"))
     assert want is None
     assert problems == []
+    assert unverified == []
 
 
 def test_manifest_points_at_a_missing_asset():
@@ -114,14 +118,35 @@ def test_manifest_points_at_a_missing_asset():
             assets=[{"name": "OpenWorker-windows-setup.exe"}]),
     ]
     man = manifest("1.0.7")
-    want, problems = evaluate(rels, {"tag_name": "v1.0.7"}, man)
+    want, problems, _ = evaluate(rels, {"tag_name": "v1.0.7"}, man)
     assert want["tag_name"] == "v1.0.7"
     assert any("darwin-aarch64" in p and "not an asset" in p for p in problems)
 
 
-def test_unreadable_manifest_is_a_problem():
-    want, problems = evaluate(HEALTHY, {"tag_name": "v1.0.7"}, None)
-    assert any("latest.json" in p for p in problems)
+def test_unreadable_manifest_is_not_a_pointer_problem():
+    """Regression for the bug this script had on its first live run.
+
+    A CDN/DNS timeout while fetching latest.json was reported as a pointer
+    defect, and main() then printed "fix: make v1.0.7 the latest release" --
+    while /releases/latest already *was* v1.0.7. "I could not look" and "it is
+    wrong" must stay distinguishable, or the check manufactures a wrong fix.
+    """
+    want, problems, unverified = evaluate(
+        HEALTHY, {"tag_name": "v1.0.7"}, None, "URLError: timed out")
+    assert want["tag_name"] == "v1.0.7"
+    assert problems == []                      # pointer is fine; do not say otherwise
+    assert len(unverified) == 1                # but say the check was degraded
+    assert "latest.json" in unverified[0]
+    assert "timed out" in unverified[0]        # carry the reason, not just a shrug
+
+
+def test_pointer_drift_and_unreadable_manifest_are_both_reported():
+    """They are different faults; reporting one must not hide the other."""
+    want, problems, unverified = evaluate(
+        HEALTHY, {"tag_name": "v1.0.5"}, None, "HTTP 503")
+    assert want["tag_name"] == "v1.0.7"
+    assert any("/releases/latest resolves to v1.0.5" in p for p in problems)
+    assert any("latest.json" in u for u in unverified)
 
 
 def test_newest_eligible_orders_by_created_at_not_tag():
