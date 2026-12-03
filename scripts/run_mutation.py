@@ -677,7 +677,134 @@ AUDIT_NOTE_ARMS = (
 )
 
 
+# SECURITY.md cites the pypdf floor as the review-time control. That sentence is a copy
+# of pyproject's declaration, and after PR #71 raised the pin it still said 6.21.4 -- one
+# whole major behind -- with nothing red. pyproject's own comment above the pin had the
+# same failure on the upper bound (`<7` while the pin said `<8`). These arms prove the
+# test notices both shapes coming back, and that a harmless rewrap still passes.
+_FLOOR_SENTENCE = (
+    "The version floors in `pyproject.toml` (e.g.\n"
+    "  `pypdf>=7.1.1`) remain the review-time control for the first two."
+)
+VERSION_FLOOR_ARMS = (
+    Arm(
+        id="restore-the-stale-floor",
+        kind=MUTANT,
+        description="the pre-#71 floor comes back: `pypdf>=6.21.4`",
+        pattern=_FLOOR_SENTENCE,
+        replacement=(
+            "The version floors in `pyproject.toml` (e.g.\n"
+            "  `pypdf>=6.21.4`) remain the review-time control for the first two."
+        ),
+        why="the exact text that survived PR #71 (F-a3d4352e): a restated floor rots "
+            "silently, and this one sat a whole major behind the real pin",
+    ),
+    Arm(
+        id="restate-a-stale-upper-bound",
+        kind=MUTANT,
+        description="a ceiling is restated next to the real floor, and it is the old one",
+        pattern=_FLOOR_SENTENCE,
+        replacement=(
+            "The version floors in `pyproject.toml` (e.g.\n"
+            "  `pypdf>=7.1.1,<7`) remain the review-time control for the first two."
+        ),
+        why="pyproject's comment failed on the bound, not the floor; both are checked",
+    ),
+    Arm(
+        id="cite-a-bound-for-an-unbounded-dep",
+        kind=MUTANT,
+        description="`tzdata` is declared with no bounds, but gets a floor cited for it",
+        pattern=_FLOOR_SENTENCE,
+        replacement=(
+            "The version floors in `pyproject.toml` (e.g.\n"
+            "  `pypdf>=7.1.1`, `tzdata>=2024.1`) remain the review-time control."
+        ),
+        why="a dependency with no bound must be reported, not skipped (0 == 0 guard)",
+    ),
+    Arm(
+        id="control-rewrap-the-same-sentence",
+        kind=CONTROL,
+        description="same citation, joined onto one line",
+        pattern=_FLOOR_SENTENCE,
+        replacement=(
+            "The version floors in `pyproject.toml` (e.g. `pypdf>=7.1.1`) remain the "
+            "review-time control for the first two."
+        ),
+        why="if a reflow goes red, the three mutants above prove nothing",
+    ),
+)
+
+
+# The second half of the same defect: pyproject's own comment above the pin still said
+# "6.21.4 closes every advisory in that cluster; `<7`" after PR #71 moved the pin to
+# `>=7.1.1,<8`. That is the shape a `name>=x` matcher cannot see -- the stale bound is
+# bare, because the pin it describes is on the next line.
+_PJ_COMMENT = (
+    "    # the authority on which line we are on -- this comment used to restate the "
+    "bound,\n"
+    "    # and that second copy is exactly what went stale (F-a3d4352e).\n"
+)
+PYPROJECT_COMMENT_ARMS = (
+    Arm(
+        id="restore-the-stale-bare-bound",
+        kind=MUTANT,
+        description="the comment above the pin restates the abandoned `<7`",
+        pattern=_PJ_COMMENT,
+        replacement=(
+            "    # cluster; <7 keeps us on the line the suite is verified against.\n"
+        ),
+        why="this is the text PR #71 left behind, three lines above the pin it "
+            "contradicted",
+    ),
+    Arm(
+        id="restore-a-stale-floor-with-a-name",
+        kind=MUTANT,
+        description="the comment cites `>=6.21.4` as if it were still the floor",
+        pattern=_PJ_COMMENT,
+        replacement=(
+            "    # the cluster is closed at >=6.21.4; the pin on the next line is the "
+            "authority.\n"
+        ),
+        why="the named form must be caught too, not only the bare one",
+    ),
+    Arm(
+        id="control-describe-the-same-history-without-a-bound",
+        kind=CONTROL,
+        description="the history recounted with no version expression in it",
+        pattern=_PJ_COMMENT,
+        replacement=(
+            "    # the authority on which line we are on. This comment used to restate "
+            "the bound,\n"
+            "    # and that second copy is exactly what went stale (F-a3d4352e).\n"
+        ),
+        why="a prose edit that states no bound must not turn the check red",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
+    Target(
+        id="version_floor_citations",
+        path="SECURITY.md",
+        tests=("tests/test_version_floors.py",),
+        arms=VERSION_FLOOR_ARMS,
+        rationale=(
+            "AGENTS.md 3.2: SECURITY.md cited pypdf>=6.21.4 as the review-time control "
+            "after PR #71 moved the pin to 7.1.1, and pyproject's own comment three lines "
+            "above the pin still described the `<7` bound. Nothing compared either copy"
+        ),
+    ),
+    Target(
+        id="pin_comment_restates_the_bound",
+        path="pyproject.toml",
+        tests=("tests/test_version_floors.py",),
+        arms=PYPROJECT_COMMENT_ARMS,
+        rationale=(
+            "the other half of the same drift: the defect lived in the file that declares "
+            "the floor, three lines above it. Its stale bound was bare (`<7`), so a "
+            "matcher looking for `name>=x` cannot see it (F-a3d4352e)"
+        ),
+    ),
     Target(
         id="audit_coverage_note",
         path=".github/workflows/dependency-audit.yml",

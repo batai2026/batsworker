@@ -36,9 +36,11 @@ dependencies = [
     # memory in xref, page-tree and filter parsing). Attachment bytes are
     # attacker-controlled: POST /v1/attachments/inspect-pdf feeds a client data_url
     # straight into PdfReader, and engine.py extracts text from chat attachments for
-    # models without native PDF support. 6.21.4 closes every advisory in that
-    # cluster; <7 keeps us on the line the suite is verified against instead of
-    # taking an untested major.
+    # models without native PDF support. The malformed-PDF DoS cluster closed at the
+    # 6.21.4 floor; the pin was moved past it in PR #71 only after the 7.x API surface
+    # was verified against this suite. The pin on the next line, not this comment, is
+    # the authority on which line we are on -- this comment used to restate the bound,
+    # and that second copy is exactly what went stale (F-a3d4352e).
     "pypdf>=7.1.1,<8",
     "pypdfium2>=4",
     # IANA tz database for zoneinfo. Windows ships no system tz db, so without this every
