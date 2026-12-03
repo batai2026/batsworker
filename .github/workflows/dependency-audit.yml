@@ -89,15 +89,23 @@
 # rustix 1.1.6 and calls the *_query functions. Bump them together; nothing at
 # build time catches the bad pairing.
 #
-# Coverage note: the scan covers surfaces/gui/package-lock.json (565 packages),
-# stt/Cargo.lock (173), surfaces/gui/src-tauri/Cargo.lock (558) and uv.lock (127,
-# as enumerated by osv-scanner --all-packages). Python IS covered, through
-# uv.lock. Two caveats on that,
-# neither of which this job can detect: the lock includes dev and optional
-# extras, so it overstates what ships; and CI installs requirements-dev.lock,
-# which is `uv export`ed from uv.lock by hand, so a lock that drifts from that
-# export is scanned but not installed from. The floors in pyproject.toml
-# (e.g. pypdf>=6.21.4) remain the review-time control for the latter.
+# Coverage note: the scanner reads these lockfiles here --
+# surfaces/gui/package-lock.json, surfaces/gui/src-tauri/Cargo.lock, stt/Cargo.lock and
+# uv.lock. The list is asserted by tests/test_audit_coverage_note.py against the tree, so a
+# lockfile appearing or disappearing cannot leave this note silently stale.
+#
+# Deliberately NOT restated here: per-file package counts. This note used to carry four,
+# and all four were wrong -- two higher than the scan reports, two lower (F-ae857453).
+# Nothing caught it, because their only consumer was a human reader. Coverage never
+# depended on them either: the job scans `-r ./`, so the set audited is whatever the tree
+# holds. Take counts from the scan output if you need them; do not keep a second copy here.
+#
+# requirements-build.lock and requirements-dev.lock are not read, and that is not a
+# coverage gap. osv-scanner's Python path keys on the filename (`requirements*.txt`), so
+# the `.lock` suffix keeps both exports out of discovery -- confirmed against the sources
+# reported by a `-r ./` scan, not assumed. They are `uv export`s of uv.lock (the build and
+# dev extras), so a pinned package's advisory still surfaces through uv.lock; the two
+# caveats that leaves are enumerated in SECURITY.md ("Not covered, three ways").
 
 name: Dependency audit
 
