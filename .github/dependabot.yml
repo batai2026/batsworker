@@ -17,6 +17,53 @@
 # uv.lock on every PR, so a Dependabot PR that bumps a version must carry the paired
 # re-export -- one without it turns the gate red instead of shipping a green CI with
 # an unchanged runtime. Minor + patch are grouped; majors land as their own PR.
+#
+# httpx is excluded from that group on purpose, and it is the only dependency that
+# needs excluding. It is the one package declared twice in pyproject.toml -- core
+# `httpx>=0.27` (the sync senders) and a bare `httpx` under the `dev` extra (pytest's
+# client) -- and that duplicate is what the uv adapter chokes on. Observed on the
+# 2026-12-03 run (F-ebc40b42), in the updater's own log:
+#
+#   Updating httpx from 0.28.1 to 0.29.0
+#   Running command: pyenv exec uv lock --upgrade-package httpx==0.29.0
+#   Handled error whilst updating httpx: dependency_file_not_resolvable
+#   Skipping httpx in group uv-minor-patch: No dependency change was created
+#
+# and the nested cause is that the rewritten file no longer builds:
+#
+#   error: Failed to build `coworker @ file:///...`
+#     configuration error: `project.dependencies[12]` must be pep508
+#     GIVEN VALUE: "httpx*"
+#
+# `dependencies[12]` is `httpx>=0.27`, entirely valid; the `*` is not something this
+# repo ever wrote, and `0.27` was not the installed version either (0.28.1 was), so it
+# is not an edit of the floor toward the lock. `openai`, `anthropic`, `pypdf` and
+# `boto3` are declared once each, took the same code path in the same run, and bumped
+# cleanly.
+#
+# What this costs, stated precisely -- because the obvious guess is wrong. The group's
+# PR was still created in that failing run (it is #97, carrying those four updates);
+# the loss is not the batch. It is: the `Dependabot Updates` run is marked failed
+# ("Dependabot encountered '1' error(s)"), and httpx itself is silently skipped every
+# week it has a release -- it has sat at 0.28.1 while 0.29.0 is available. Excluding
+# one package from the group pulls the failing unit out of the batch, so the weekly
+# run stops being red for a reason unrelated to the other ~19 dependencies, and the
+# attribution is one line instead of a whole-batch verdict.
+#
+# Excluding it from a group does not freeze it. GitHub's own option reference: "If a
+# dependency is excluded from a group, Dependabot will continue to raise single pull
+# requests to update the dependency to its latest version." Whether that single PR
+# then succeeds is NOT established here -- it was never observed -- so treat "httpx
+# keeps getting updated" as intended behaviour, not as a verified outcome. What is
+# verified is only the config shape, which is what tests/test_dependabot_uv_group.py
+# pins.
+#
+# The real repair is one line: drop the bare `httpx` from the `dev` extra. It cannot
+# change what gets installed -- `httpx>=0.27` is already a core dependency, so the dev
+# extra only restates it -- and it removes the duplicate that makes the adapter
+# synthesise `httpx*`. That is deliberately not done here, because doing it makes the
+# exclusion unjustified and the test above will say so; the two changes travel
+# together. Scope worth stating plainly: this file only governs version updates.
 
 version: 2
 updates:
@@ -95,6 +142,7 @@ updates:
     groups:
       uv-minor-patch:
         patterns: ["*"]
+        exclude-patterns: ["httpx"]
         update-types: ["minor", "patch"]
     commit-message:
       prefix: "deps"
