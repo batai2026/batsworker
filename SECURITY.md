@@ -173,7 +173,10 @@ actually automated today — stated plainly, gaps included:
   lock differs, so a stale pair cannot reach a green PR. The check owes its existence
   to a gap: between 2026-11-29 and its introduction a mismatched lock was installed
   while a different one was scanned. The version floors in `pyproject.toml` (e.g.
-  `pypdf>=6.21.4`) remain the review-time control for the first two.
+  `pypdf>=7.1.1`) remain the review-time control for the first two. A cited floor is a
+  copy of a declaration, so it is checked rather than trusted:
+  `tests/test_version_floors.py` re-reads `pyproject.toml` and fails on a mismatch --
+  this line still said `6.21.4` after PR #71 raised the pin to `7.1.1`.
 
 ## Safe harbour
 
