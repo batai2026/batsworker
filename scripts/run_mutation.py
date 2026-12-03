@@ -615,7 +615,79 @@ LATEST_RELEASE_ARMS = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Audit coverage note (F-ae857453)
+# ---------------------------------------------------------------------------
+#
+# The note used to list four lockfiles with a package count each. Recomputed under the
+# scan's own --all-packages accounting, all four were wrong and wrong in both directions
+# (565 written against the file holding 470, 173 against 156, 558 against 565, 127
+# against 132). Coverage was never affected -- the job scans `-r ./` -- but nothing read
+# the numbers either, which is why they rotted in silence. The fix deleted them; these
+# arms prove the test would notice them coming back, and that it holds the file list to
+# the tree rather than to a second copy of the list.
+AUDIT_NOTE_ARMS = (
+    Arm(
+        id="restore-a-wrong-package-count",
+        kind=MUTANT,
+        description="a per-file package count reappears in the note, and a wrong one",
+        pattern=(
+            "# surfaces/gui/package-lock.json, surfaces/gui/src-tauri/Cargo.lock, "
+            "stt/Cargo.lock and\n"
+            "# uv.lock. The list is asserted by"
+        ),
+        replacement=(
+            "# surfaces/gui/package-lock.json (565 packages), surfaces/gui/src-tauri/"
+            "Cargo.lock,\n"
+            "# stt/Cargo.lock and uv.lock. The list is asserted by"
+        ),
+        why="this is the exact shape of F-ae857453: 565 sits on the file that holds 470",
+    ),
+    Arm(
+        id="drop-a-lockfile-from-the-list",
+        kind=MUTANT,
+        description="the note omits surfaces/gui/src-tauri/Cargo.lock",
+        pattern="surfaces/gui/src-tauri/Cargo.lock, stt/Cargo.lock and\n",
+        replacement="stt/Cargo.lock and\n",
+        why="the list has to be compared against the tree, so an omission must be red",
+    ),
+    Arm(
+        id="name-a-lockfile-that-is-not-there",
+        kind=MUTANT,
+        description="the note claims a Cargo.lock that the tree does not have at that path",
+        pattern="# uv.lock. The list is asserted by",
+        replacement="# stt/daemon/Cargo.lock and uv.lock. The list is asserted by",
+        why="the other direction: a path that cannot be discovered must not pass either",
+    ),
+    Arm(
+        id="control-rewrap-the-same-sentence",
+        kind=CONTROL,
+        description="re-wrapped prose, same file list, no count",
+        pattern=(
+            "# surfaces/gui/package-lock.json, surfaces/gui/src-tauri/Cargo.lock, "
+            "stt/Cargo.lock and\n"
+            "# uv.lock. The list is asserted by"
+        ),
+        replacement=(
+            "# surfaces/gui/package-lock.json, stt/Cargo.lock,\n"
+            "# surfaces/gui/src-tauri/Cargo.lock and uv.lock. The list is asserted by"
+        ),
+        why="if a harmless reflow goes red, the three mutants above prove nothing",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
+    Target(
+        id="audit_coverage_note",
+        path=".github/workflows/dependency-audit.yml",
+        tests=("tests/test_audit_coverage_note.py",),
+        arms=AUDIT_NOTE_ARMS,
+        rationale=(
+            "AGENTS.md 3.2: a doc's counts drift from the configuration, and this note's "
+            "four counts had drifted to zero of four correct with nothing red (F-ae857453)"
+        ),
+    ),
     Target(
         id="dockerfile_build_lock",
         path="Dockerfile",
