@@ -1016,7 +1016,6 @@ build = [
     { name = "typer" },
 ]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1033,21 +1032,20 @@ messaging = [
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'messaging'", specifier = ">=3.9" },
     { name = "aisuite", specifier = ">=0.2.0,<0.3" },
-    { name = "anthropic", specifier = ">=2.13.0" },
-    { name = "boto3", marker = "extra == 'bedrock'", specifier = ">=1.44.9" },
+    { name = "anthropic", specifier = ">=0.40" },
+    { name = "boto3", marker = "extra == 'bedrock'", specifier = ">=1.34" },
     { name = "croniter", specifier = ">=2" },
     { name = "ddgs", specifier = ">=9" },
     { name = "docstring-parser" },
     { name = "fastapi", specifier = ">=0.110" },
-    { name = "google-auth", specifier = ">=2.63.1" },
+    { name = "google-auth", specifier = ">=2.23" },
     { name = "google-genai", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "httpx", marker = "extra == 'dev'" },
     { name = "mcp", specifier = ">=1.28.1,<2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13" },
-    { name = "openai", specifier = ">=3.58.0" },
-    { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.65.2" },
-    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "openai", specifier = ">=1.0" },
+    { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.44" },
+    { name = "pydantic", specifier = ">=2" },
     { name = "pyinstaller", marker = "extra == 'build'", specifier = ">=6" },
     { name = "pypdf", specifier = ">=7.1.1,<8" },
     { name = "pypdfium2", specifier = ">=4" },
@@ -1055,8 +1053,8 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6" },
     { name = "python-telegram-bot", marker = "extra == 'messaging'", specifier = ">=21" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.6" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.3" },
     { name = "slack-bolt", marker = "extra == 'messaging'", specifier = ">=1.18" },
     { name = "textual", specifier = ">=1.0" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
@@ -3449,9 +3447,9 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions", marker = "python_full_version < '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/e1/ec8f4d155c997c45917153a5521e60d6ee6389d68abdcbc8e44e564caffc/pypdf-7.1.1.tar.gz", hash = "sha256:2eff4e2fc5fb22a6d6711e6f1166cdc9ab5765d90cd0d77dfea3f4aa91a27b1d", size = 7221452, upload-time = "2026-11-18T11:51:08.608Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/5f/f41984a8150ec37c6ee50fa6fa1868d065337b65ba510a155848b2ce0b62/pypdf-7.1.1.tar.gz", hash = "sha256:2eff4e2fc5fb22a6d6711e6f1166cdc9ab5765d90cd0d77dfea3f4aa91a27b1d", size = 7221452, upload-time = "2026-11-18T11:51:08.608Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-7.1.1-py3-none-any.whl", hash = "sha256:04c5680d4b4cfa04ab505b09393fc949860c34a4dad6565284d11a2f5c3ce8b1", size = 421026, upload-time = "2026-11-18T11:51:06.563Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/ef/11ed995bd10a1632f7fea3da38ae8d42bc3ccc5b9969fe04d8620c844408/pypdf-7.1.1-py3-none-any.whl", hash = "sha256:04c5680d4b4cfa04ab505b09393fc949860c34a4dad6565284d11a2f5c3ce8b1", size = 421026, upload-time = "2026-11-18T11:51:06.563Z" },
 ]
 
 [[package]]

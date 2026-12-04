@@ -56,7 +56,12 @@ dependencies = [
 dev = [
     "pytest>=8",
     "pytest-asyncio",
-    "httpx",
+    # httpx is NOT repeated here on purpose. It is already a core dependency
+    # (`httpx>=0.27` above), so this extra gained nothing by restating it -- and the
+    # second, unspecifiered declaration is what made the Dependabot uv updater rewrite
+    # `project.dependencies[12]` as `httpx*` and fail PEP-508 validation. Anything
+    # installing `.[dev]` still gets httpx, from the core list. Pinned by
+    # tests/test_dependency_declarations.py (F-ebc40b42).
     "ruff>=0.17.3",
     "pytest-cov>=6",
     "mypy>=1.13",
