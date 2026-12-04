@@ -677,118 +677,6 @@ AUDIT_NOTE_ARMS = (
 )
 
 
-# The Dependabot uv exclusion (F-ebc40b42). Two targets, because the assertion spans two
-# files and this harness mutates one file per target: the config half proves the group
-# still excludes exactly what it claims, the manifest half proves the list is derived
-# from pyproject.toml rather than restated in the test.
-#
-# The manifest arms are the load-bearing ones. If the tests were anchored on
-# dependabot.yml alone, adding a *new* duplicate declaration would leave every assertion
-# green while the updater kept failing -- the defect would simply move to the next
-# package that gains a second declaration.
-DEPENDABOT_GROUP_ARMS = (
-    Arm(
-        id="drop-the-exclusion",
-        kind=MUTANT,
-        description="the exclusion is deleted; the run goes back to failing on httpx",
-        pattern='        patterns: ["*"]\n        exclude-patterns: ["httpx"]\n',
-        replacement='        patterns: ["*"]\n',
-        why=(
-            "the exact revert of this fix -- and it must be red, otherwise the exclusion "
-            "can be removed again in a tidy-up with nothing noticing"
-        ),
-    ),
-    Arm(
-        id="exclude-a-package-with-one-declaration",
-        kind=MUTANT,
-        description="an exclusion appears for `openai`, which is declared once",
-        pattern='        exclude-patterns: ["httpx"]\n',
-        replacement='        exclude-patterns: ["httpx", "openai"]\n',
-        why="an exclusion the manifest does not justify keeps a healthy package out of the batch",
-    ),
-    Arm(
-        id="exclude-everything",
-        kind=MUTANT,
-        description="a wildcard exclusion, which disables the group entirely",
-        pattern='        exclude-patterns: ["httpx"]\n',
-        replacement='        exclude-patterns: ["*"]\n',
-        why="`exclude-patterns: ['*']` passes a naive 'is it excluded?' check",
-    ),
-    Arm(
-        id="turn-the-exclusion-into-an-ignore",
-        kind=MUTANT,
-        description="the exclusion is replaced by an `ignore` rule for httpx",
-        pattern='        exclude-patterns: ["httpx"]\n',
-        replacement='    ignore:\n      - dependency-name: "httpx"\n',
-        why="`ignore` freezes httpx; the config's stated intent is to keep updating it",
-    ),
-    Arm(
-        id="narrow-the-catch-all",
-        kind=MUTANT,
-        description="the group's `patterns: ['*']` is narrowed to just httpx",
-        pattern='      uv-minor-patch:\n        patterns: ["*"]\n',
-        replacement='      uv-minor-patch:\n        patterns: ["httpx"]\n',
-        why="dropping the catch-all also 'fixes' the failure, by un-grouping everything",
-    ),
-    Arm(
-        id="leak-the-exclusion-into-another-ecosystem",
-        kind=MUTANT,
-        description="the npm group gains an exclusion for a Python-only package",
-        pattern='      npm-minor-patch:\n        patterns: ["*"]\n',
-        replacement='      npm-minor-patch:\n        patterns: ["*"]\n'
-                    '        exclude-patterns: ["httpx"]\n',
-        why="dead config in another ecosystem: the test must require the uv entry specifically",
-    ),
-    Arm(
-        id="control-reword-the-httpx-comment",
-        kind=CONTROL,
-        description="a sentence of the explanatory comment is rewritten, config untouched",
-        pattern=(
-            "# httpx is excluded from that group on purpose, and it is the only dependency that\n"
-            "# needs excluding."
-        ),
-        replacement=(
-            "# httpx is deliberately out of that group. It is the only dependency in this\n"
-            "# repository that needs such treatment."
-        ),
-        why="the file is mostly prose; an edit that states no pattern must stay green",
-    ),
-)
-
-MANIFEST_DUPLICATE_ARMS = (
-    Arm(
-        id="a-new-package-gains-a-second-declaration",
-        kind=MUTANT,
-        description="`openai` is added to the dev extra, so it is now declared twice",
-        pattern='    "pytest-asyncio",\n',
-        replacement='    "pytest-asyncio",\n    "openai",\n',
-        why=(
-            "the bug is not about httpx, it is about declaring a package twice; a second "
-            "instance must turn the test red even though dependabot.yml is untouched"
-        ),
-    ),
-    Arm(
-        id="the-duplicate-is-repaired-and-the-exclusion-remains",
-        kind=MUTANT,
-        description="the dev `httpx` entry is deleted, so the exclusion is now stale",
-        pattern='    "httpx",\n',
-        replacement="",
-        why=(
-            "repairing the duplicate without dropping the exclusion leaves config that the "
-            "manifest no longer explains, and httpx silently out of the weekly batch"
-        ),
-    ),
-    Arm(
-        id="control-reorder-the-dev-extra",
-        kind=CONTROL,
-        description="two entries in the dev extra swap places; the declaration set is identical",
-        pattern='    "pytest>=8",\n    "pytest-asyncio",\n',
-        replacement='    "pytest-asyncio",\n    "pytest>=8",\n',
-        why="order is not part of the claim, so a reorder must stay green",
-    ),
-)
-
-
 # SECURITY.md cites the pypdf floor as the review-time control. That sentence is a copy
 # of pyproject's declaration, and after PR #71 raised the pin it still said 6.21.4 -- one
 # whole major behind -- with nothing red. pyproject's own comment above the pin had the
@@ -894,6 +782,76 @@ PYPROJECT_COMMENT_ARMS = (
 )
 
 
+# A package declared twice in pyproject.toml (F-ebc40b42).
+#
+# The first fix for this defect excluded httpx from the Dependabot *group* (4536c0a).
+# The run on that commit's merge SHA produced a byte-identical error, because the
+# exclusion only moved httpx from the grouped path to the individual one and both end
+# in the same `uv lock --upgrade-package`. Being grouped was never the mechanism; the
+# duplicated declaration was. These arms hold the assertion to the *manifest*, so the
+# defect stays caught when it reappears on a different package.
+#
+# `_PJ_DEV_ANCHOR` is the pre-fix text: a bare `httpx` sitting in the dev extra, which
+# is what the reverted fix removed.
+_PJ_DEV_ANCHOR = (
+    '    "pytest-asyncio",\n'
+    '    # httpx is NOT repeated here on purpose.'
+)
+_PJ_DEV_REPLACEMENT = (
+    '    "pytest-asyncio",\n'
+    '    "httpx",\n'
+    '    # httpx is NOT repeated here on purpose.'
+)
+DEPENDENCY_DECLARATION_ARMS = (
+    Arm(
+        id="reintroduce-the-dev-httpx",
+        kind=MUTANT,
+        description="a bare `httpx` goes back into the dev extra: the exact pre-fix state",
+        pattern=_PJ_DEV_ANCHOR,
+        replacement=_PJ_DEV_REPLACEMENT,
+        why=(
+            "this is the state the Dependabot uv updater choked on for four consecutive "
+            "runs; if it is green, the fix can be undone by a tidy-up with nothing noticing"
+        ),
+    ),
+    Arm(
+        id="duplicate-a-different-package",
+        kind=MUTANT,
+        description="a second declaration of `openai` in an extra -- not httpx",
+        pattern='browser = ["playwright>=1.44"]',
+        replacement='browser = ["playwright>=1.44", "openai>=1.0"]',
+        why=(
+            "proves the rule is about duplication rather than about httpx. A guard that "
+            "only knows this one package leaves the next duplicate free to arrive, which "
+            "is exactly how a test anchored on dependabot.yml would have failed"
+        ),
+    ),
+    Arm(
+        id="duplicate-under-the-other-separator",
+        kind=MUTANT,
+        description="a duplicate whose name is spelt with `-` where the core uses `_`",
+        pattern=_PJ_DEV_ANCHOR,
+        replacement=(
+            '    "pytest-asyncio",\n'
+            '    "docstring-parser>=0.18",\n'
+            '    # httpx is NOT repeated here on purpose.'
+        ),
+        why=(
+            "`docstring_parser` is already a core dependency; PEP 503 says these are the "
+            "same distribution, so a matcher comparing raw strings would miss it"
+        ),
+    ),
+    Arm(
+        id="control-add-one-new-declaration",
+        kind=CONTROL,
+        description="a brand-new package declared once, in an extra",
+        pattern='    "mypy>=1.13",\n]',
+        replacement='    "mypy>=1.13",\n    "coverage[toml]>=7",\n]',
+        why="adding a single new dependency must not turn the check red",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
     Target(
         id="version_floor_citations",
@@ -949,6 +907,18 @@ TARGETS: tuple[Target, ...] = (
         rationale="AGENTS.md 10.5: a rule wired into a function but not into main()",
     ),
     Target(
+        id="dependency_declarations",
+        path="pyproject.toml",
+        tests=("tests/test_dependency_declarations.py",),
+        arms=DEPENDENCY_DECLARATION_ARMS,
+        rationale=(
+            "F-ebc40b42: Dependabot failed every Python run for four days with "
+            "`project.dependencies[12] must be pep508 / GIVEN VALUE: \"httpx*\"`, because "
+            "httpx was declared twice. The first fix excluded it from the group and the "
+            "very next run failed identically, so the guard is anchored on the manifest"
+        ),
+    ),
+    Target(
         id="latest_release_pointer",
         path="scripts/check_latest_release.py",
         tests=("tests/test_latest_release.py",),
@@ -956,27 +926,6 @@ TARGETS: tuple[Target, ...] = (
         rationale=(
             "the 2026-12-02 silent upgrade failure: v1.0.7 published while "
             "/releases/latest still served v1.0.5, with nothing red anywhere"
-        ),
-    ),
-    Target(
-        id="dependabot_uv_group",
-        path=".github/dependabot.yml",
-        tests=("tests/test_dependabot_uv_group.py",),
-        arms=DEPENDABOT_GROUP_ARMS,
-        rationale=(
-            "F-ebc40b42: the uv updater failed on every run because httpx is declared "
-            "twice. The exclusion is a workaround; these arms keep it honest and keep the "
-            "test anchored on the reason rather than on the config"
-        ),
-    ),
-    Target(
-        id="manifest_duplicate_declarations",
-        path="pyproject.toml",
-        tests=("tests/test_dependabot_uv_group.py",),
-        arms=MANIFEST_DUPLICATE_ARMS,
-        rationale=(
-            "the other half: exclude-patterns is derived from pyproject.toml's duplicate "
-            "declarations, so a second duplicate turns red without anyone editing the test"
         ),
     ),
 )
