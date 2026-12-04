@@ -677,6 +677,118 @@ AUDIT_NOTE_ARMS = (
 )
 
 
+# The Dependabot uv exclusion (F-ebc40b42). Two targets, because the assertion spans two
+# files and this harness mutates one file per target: the config half proves the group
+# still excludes exactly what it claims, the manifest half proves the list is derived
+# from pyproject.toml rather than restated in the test.
+#
+# The manifest arms are the load-bearing ones. If the tests were anchored on
+# dependabot.yml alone, adding a *new* duplicate declaration would leave every assertion
+# green while the updater kept failing -- the defect would simply move to the next
+# package that gains a second declaration.
+DEPENDABOT_GROUP_ARMS = (
+    Arm(
+        id="drop-the-exclusion",
+        kind=MUTANT,
+        description="the exclusion is deleted; the run goes back to failing on httpx",
+        pattern='        patterns: ["*"]\n        exclude-patterns: ["httpx"]\n',
+        replacement='        patterns: ["*"]\n',
+        why=(
+            "the exact revert of this fix -- and it must be red, otherwise the exclusion "
+            "can be removed again in a tidy-up with nothing noticing"
+        ),
+    ),
+    Arm(
+        id="exclude-a-package-with-one-declaration",
+        kind=MUTANT,
+        description="an exclusion appears for `openai`, which is declared once",
+        pattern='        exclude-patterns: ["httpx"]\n',
+        replacement='        exclude-patterns: ["httpx", "openai"]\n',
+        why="an exclusion the manifest does not justify keeps a healthy package out of the batch",
+    ),
+    Arm(
+        id="exclude-everything",
+        kind=MUTANT,
+        description="a wildcard exclusion, which disables the group entirely",
+        pattern='        exclude-patterns: ["httpx"]\n',
+        replacement='        exclude-patterns: ["*"]\n',
+        why="`exclude-patterns: ['*']` passes a naive 'is it excluded?' check",
+    ),
+    Arm(
+        id="turn-the-exclusion-into-an-ignore",
+        kind=MUTANT,
+        description="the exclusion is replaced by an `ignore` rule for httpx",
+        pattern='        exclude-patterns: ["httpx"]\n',
+        replacement='    ignore:\n      - dependency-name: "httpx"\n',
+        why="`ignore` freezes httpx; the config's stated intent is to keep updating it",
+    ),
+    Arm(
+        id="narrow-the-catch-all",
+        kind=MUTANT,
+        description="the group's `patterns: ['*']` is narrowed to just httpx",
+        pattern='      uv-minor-patch:\n        patterns: ["*"]\n',
+        replacement='      uv-minor-patch:\n        patterns: ["httpx"]\n',
+        why="dropping the catch-all also 'fixes' the failure, by un-grouping everything",
+    ),
+    Arm(
+        id="leak-the-exclusion-into-another-ecosystem",
+        kind=MUTANT,
+        description="the npm group gains an exclusion for a Python-only package",
+        pattern='      npm-minor-patch:\n        patterns: ["*"]\n',
+        replacement='      npm-minor-patch:\n        patterns: ["*"]\n'
+                    '        exclude-patterns: ["httpx"]\n',
+        why="dead config in another ecosystem: the test must require the uv entry specifically",
+    ),
+    Arm(
+        id="control-reword-the-httpx-comment",
+        kind=CONTROL,
+        description="a sentence of the explanatory comment is rewritten, config untouched",
+        pattern=(
+            "# httpx is excluded from that group on purpose, and it is the only dependency that\n"
+            "# needs excluding."
+        ),
+        replacement=(
+            "# httpx is deliberately out of that group. It is the only dependency in this\n"
+            "# repository that needs such treatment."
+        ),
+        why="the file is mostly prose; an edit that states no pattern must stay green",
+    ),
+)
+
+MANIFEST_DUPLICATE_ARMS = (
+    Arm(
+        id="a-new-package-gains-a-second-declaration",
+        kind=MUTANT,
+        description="`openai` is added to the dev extra, so it is now declared twice",
+        pattern='    "pytest-asyncio",\n',
+        replacement='    "pytest-asyncio",\n    "openai",\n',
+        why=(
+            "the bug is not about httpx, it is about declaring a package twice; a second "
+            "instance must turn the test red even though dependabot.yml is untouched"
+        ),
+    ),
+    Arm(
+        id="the-duplicate-is-repaired-and-the-exclusion-remains",
+        kind=MUTANT,
+        description="the dev `httpx` entry is deleted, so the exclusion is now stale",
+        pattern='    "httpx",\n',
+        replacement="",
+        why=(
+            "repairing the duplicate without dropping the exclusion leaves config that the "
+            "manifest no longer explains, and httpx silently out of the weekly batch"
+        ),
+    ),
+    Arm(
+        id="control-reorder-the-dev-extra",
+        kind=CONTROL,
+        description="two entries in the dev extra swap places; the declaration set is identical",
+        pattern='    "pytest>=8",\n    "pytest-asyncio",\n',
+        replacement='    "pytest-asyncio",\n    "pytest>=8",\n',
+        why="order is not part of the claim, so a reorder must stay green",
+    ),
+)
+
+
 # SECURITY.md cites the pypdf floor as the review-time control. That sentence is a copy
 # of pyproject's declaration, and after PR #71 raised the pin it still said 6.21.4 -- one
 # whole major behind -- with nothing red. pyproject's own comment above the pin had the
@@ -844,6 +956,27 @@ TARGETS: tuple[Target, ...] = (
         rationale=(
             "the 2026-12-02 silent upgrade failure: v1.0.7 published while "
             "/releases/latest still served v1.0.5, with nothing red anywhere"
+        ),
+    ),
+    Target(
+        id="dependabot_uv_group",
+        path=".github/dependabot.yml",
+        tests=("tests/test_dependabot_uv_group.py",),
+        arms=DEPENDABOT_GROUP_ARMS,
+        rationale=(
+            "F-ebc40b42: the uv updater failed on every run because httpx is declared "
+            "twice. The exclusion is a workaround; these arms keep it honest and keep the "
+            "test anchored on the reason rather than on the config"
+        ),
+    ),
+    Target(
+        id="manifest_duplicate_declarations",
+        path="pyproject.toml",
+        tests=("tests/test_dependabot_uv_group.py",),
+        arms=MANIFEST_DUPLICATE_ARMS,
+        rationale=(
+            "the other half: exclude-patterns is derived from pyproject.toml's duplicate "
+            "declarations, so a second duplicate turns red without anyone editing the test"
         ),
     ),
 )
