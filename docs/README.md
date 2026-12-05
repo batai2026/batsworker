@@ -75,6 +75,7 @@ New to the codebase? Read in roughly this order:
 
 | Doc | What it covers |
 |---|---|
+| [lessons.md](lessons.md) | Tracked engineering-lessons ledger: mistakes we repeated twice, the evidence that proved each fix, and the assertion that keeps it closed. Mirrors the parts of the untracked local `AGENTS.md` that belong in the repo — checked against the tree by `tests/test_lessons_anchors.py` |
 | [branch-protection.md](branch-protection.md) | What gates a merge on `main`: the 13 required checks, why push-only jobs are excluded, the `strict` tradeoff, and how to change it safely — checked against the remote by `scripts/check_branch_protection.py` |
 | [security/external-findings.md](security/external-findings.md) | Two open findings that point at a host this repo does not own: the evidence, who owns the fix, the exact probe that proves it closed, and why they stay `open` here |
 
