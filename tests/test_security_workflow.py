@@ -195,10 +195,12 @@ def test_description_can_be_corrected_after_a_status_flip(tmp_path):
     assert only_desc["description"] == "Corrected again."
 
 
-def test_empty_description_is_rejected_but_a_blank_update_error_names_all_three(tmp_path):
+def test_blank_update_error_names_all_three_knobs_and_spares_untouched_fields(tmp_path):
     """Guards the error text: 'provide a status and/or pr_url' would be a lie once
     description is a supported field, and that string is what tells the caller
-    which knob it forgot."""
+    which knob it forgot. Also pins that a description-only update does not
+    silently blank status/pr_url -- the natural bug when a new field is folded
+    into an existing update path."""
     store = SecurityStore(tmp_path / "security")
     tools = {t.__name__: t for t in security_tools(store)}
     fid = tools["security_finding_log"](title="t")["finding"]["id"]
