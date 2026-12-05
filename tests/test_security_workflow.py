@@ -155,6 +155,76 @@ def test_security_tools_operate_on_store(tmp_path):
     assert tools["security_finding_log"](title="")["error"]
 
 
+def test_description_can_be_corrected_after_a_status_flip(tmp_path):
+    """The write-once description was the root cause of two rotten records.
+
+    A description routinely carries a point-in-time claim ("PR #N is still
+    open"). The status flip that invalidates that claim used to be unable to
+    touch the prose: ``update_finding`` took only status/pr_url, so the record
+    said "still open" forever while its own status said fixed. Observed twice in
+    the live ledger (F-ccd41385, F-ebc40b42). Editing must therefore be possible
+    on the same call as the flip, not as a separate unsupported operation.
+    """
+    client, _ = _fixture(tmp_path)
+    fid = client.post(
+        "/v1/security/findings",
+        json={
+            "title": "Example",
+            "description": "PR #1 is still open (state=open, merged=None).",
+        },
+    ).json()["finding"]["id"]
+
+    # Flip the status AND rewrite the sentence that flip made false, in one call.
+    after = client.patch(
+        f"/v1/security/findings/{fid}",
+        json={"status": "fixed", "description": "PR #1 merged as abc1234."},
+    ).json()["finding"]
+    assert after["status"] == "fixed"
+    assert after["description"] == "PR #1 merged as abc1234."
+
+    # The edit is persisted, not merely echoed back.
+    reread = client.get("/v1/security/findings").json()["findings"][0]
+    assert reread["description"] == "PR #1 merged as abc1234."
+
+    # A description is the only thing needed -- status/pr_url stay untouched.
+    only_desc = client.patch(
+        f"/v1/security/findings/{fid}",
+        json={"description": "Corrected again."},
+    ).json()["finding"]
+    assert only_desc["status"] == "fixed"
+    assert only_desc["description"] == "Corrected again."
+
+
+def test_empty_description_is_rejected_but_a_blank_update_error_names_all_three(tmp_path):
+    """Guards the error text: 'provide a status and/or pr_url' would be a lie once
+    description is a supported field, and that string is what tells the caller
+    which knob it forgot."""
+    store = SecurityStore(tmp_path / "security")
+    tools = {t.__name__: t for t in security_tools(store)}
+    fid = tools["security_finding_log"](title="t")["finding"]["id"]
+
+    err = tools["security_finding_update"](finding_id=fid)["error"]
+    assert "description" in err
+
+    # Untouched fields keep their values when only description is supplied.
+    tools["security_finding_update"](finding_id=fid, pr_url="https://e/x/1")
+    out = tools["security_finding_update"](finding_id=fid, description="d")["finding"]
+    assert out["pr_url"] == "https://e/x/1"
+    assert out["description"] == "d"
+
+
+def test_update_schema_documents_the_description_field(tmp_path):
+    """The model only learns a parameter exists from the schema, so a tool that
+    accepts `description` but omits it from ``parameters`` is unreachable in
+    practice -- the same 'exists in code, invisible to the caller' shape as
+    AGENTS.md section 8."""
+    store = SecurityStore(tmp_path / "security")
+    tool = next(t for t in security_tools(store) if t.__name__ == "security_finding_update")
+    props = tool.__coworker_schema__["function"]["parameters"]["properties"]
+    assert "description" in props
+    assert "status" in props and "pr_url" in props
+
+
 def test_security_capability_available_to_security_personas(tmp_path):
     from coworker.personas.registry import PersonaRegistry
 
