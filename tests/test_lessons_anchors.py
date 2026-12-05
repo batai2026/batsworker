@@ -192,29 +192,54 @@ def test_the_guards_it_claims_actually_say_what_it_says():
     A citation that points at the right file but the wrong line is the failure this pins:
     the file exists, so a mere existence check passes, while the sentence above it is
     describing a different line.
+
+    The expected line numbers are **derived**, not written down here. An earlier version
+    hardcoded ``("scripts/run_mutation.py", 977)``; adding two lines above that target in
+    the same branch turned this guard red for a reason that had nothing to do with
+    ``docs/lessons.md`` -- the document and the tree were both right, and both disagreed
+    with a number copied into a test (AGENTS.md 1.2: a restated number rots, a derived one
+    does not). So each claim is now a (file, pattern) pair: the test finds the one line
+    holding the pattern, then requires the document to cite *that* line. Shift the code and
+    the expectation moves with it; the document has to move too.
     """
     text = LESSONS.read_text(encoding="utf-8")
     by_location = {(rel, line_no): body for rel, line_no, body in _cited_text(REPO_ROOT, text)}
 
-    expected = {
-        # the duplicate-declaration guard
-        ("tests/test_dependency_declarations.py", 117): "declared_more_than_once",
-        ("tests/test_dependency_declarations.py", 121): "httpx",
-        # the vacuous-pass guard inside that file
-        ("tests/test_dependency_declarations.py", 163): "parsers_found_something",
-        # the mutation target is committed, not left in a scratch script
-        ("scripts/run_mutation.py", 977): "dependency_declarations",
-        # the reason is recorded where the declaration used to be
-        ("pyproject.toml", 59): "httpx",
-    }
+    # (file, pattern the cited line must contain, name used in the failure message)
+    claims = [
+        ("tests/test_dependency_declarations.py",
+         "def test_no_package_is_declared_more_than_once", "the duplicate-declaration guard"),
+        ("tests/test_dependency_declarations.py",
+         "def test_httpx_lives_in_exactly_one_place", "the httpx-specific guard"),
+        ("tests/test_dependency_declarations.py",
+         "def test_the_dev_extra_still_installs_httpx_transitively", "the dev-extra guard"),
+        ("tests/test_dependency_declarations.py",
+         "def test_parsers_found_something", "the vacuous-pass guard"),
+        ("scripts/run_mutation.py",
+         'id="dependency_declarations"', "the mutation target, committed not scratch-only"),
+        ("pyproject.toml", "httpx is NOT repeated here", "the reason, at the declaration"),
+    ]
+
     missing: list[str] = []
-    for (rel, line_no), needle in expected.items():
-        body = by_location.get((rel, line_no))
-        if body is None:
-            missing.append(f"{rel}:{line_no} -- citation not present in the doc")
-        elif needle not in body:
-            missing.append(f"{rel}:{line_no} -- line is {body.strip()!r}, wanted {needle!r}")
-    assert not missing, "docs/lessons.md points at the wrong lines:\n  " + "\n  ".join(missing)
+    for rel, pattern, name in claims:
+        lines = (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()
+        hits = [i + 1 for i, body in enumerate(lines) if pattern in body]
+        if len(hits) != 1:
+            missing.append(
+                f"{rel} -- {name}: pattern {pattern!r} matched {len(hits)} line(s) "
+                f"{hits[:5]}, so there is no single line to cite"
+            )
+            continue
+        line_no = hits[0]
+        if (rel, line_no) not in by_location:
+            cited = sorted(n for r, n in by_location if r == rel)
+            missing.append(
+                f"{rel}:{line_no} -- {name}: the document does not cite this line "
+                f"(it cites {cited})"
+            )
+    assert not missing, (
+        "docs/lessons.md points at the wrong lines:\n  " + "\n  ".join(missing)
+    )
 
 
 def test_the_doc_is_reachable_from_the_docs_index():
