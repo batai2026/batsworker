@@ -77,6 +77,7 @@ New to the codebase? Read in roughly this order:
 |---|---|
 | [branch-protection.md](branch-protection.md) | What gates a merge on `main`: the 13 required checks, why push-only jobs are excluded, the `strict` tradeoff, and how to change it safely — checked against the remote by `scripts/check_branch_protection.py` |
 | [security/external-findings.md](security/external-findings.md) | Two open findings that point at a host this repo does not own: the evidence, who owns the fix, the exact probe that proves it closed, and why they stay `open` here |
+| [ROOTCAUSE-REPORT.md](ROOTCAUSE-REPORT.md) | 1.0.7 “无响应” (blank window) post-mortem + independent verification: the crash point and its fix (PR #113), plus a correction to the report's own 401 attribution — see `F-02cf80e5` / `F-ccd41385` |
 
 ## Related material elsewhere in the repo
 
