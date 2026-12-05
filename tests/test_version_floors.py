@@ -56,7 +56,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 # Documents whose statements are read as "true now".
-CITED_IN = ("SECURITY.md",)
+#
+# `docs/lessons.md` quotes the dependency floors it discusses, because the lesson is about
+# floors drifting: it says `httpx>=0.27` is the declaration that was duplicated, and that
+# the fix was to keep one copy. Those are claims about the current tree, so the sweep test
+# below is right to demand they be checked rather than grandfathered.
+CITED_IN = ("SECURITY.md", "docs/lessons.md")
 
 # Records of past events, not claims about the current tree.
 HISTORICAL = {"CHANGELOG.md", "AGENTS.md"}
