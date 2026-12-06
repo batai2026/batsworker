@@ -206,6 +206,15 @@ export function App() {
   useKeyboardShortcuts({
     onToggleNav: toggleNav,
     onOpenSettings: () => setSurface("settings"),
+    // Only inside the session surface, and never for chat: the rail has exactly one
+    // render site (the session branch of the view ternary) and `active` excludes chat.
+    // Wiring the chord anywhere else would flip the persisted per-device preference
+    // while the panel is off-screen, so the user's next session would silently open
+    // (or lose) the rail. Passing undefined leaves the browser's own chord alone.
+    onToggleRail:
+      surface === "session" && agent !== "chat"
+        ? () => setRailHiddenPersist(!railHidden)
+        : undefined,
   });
   // Count of files this Cowork conversation has produced — surfaces an "Artifacts (N)" button in
   // the topbar when the side panel is hidden, so produced files are never buried.
@@ -1005,7 +1014,11 @@ export function App() {
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => setRailHiddenPersist(!railHidden)}
                 aria-label={railHidden ? t("Show side panel") : t("Hide side panel")}
-                title={railHidden ? t("Show side panel") : t("Hide side panel")}
+                title={
+                  railHidden
+                    ? t("Show side panel (⇧⌘B)")
+                    : t("Hide side panel (⇧⌘B)")
+                }
               >
                 <Icon name="sidebarRight" size={16} />
               </button>
