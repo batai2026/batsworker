@@ -97,14 +97,23 @@ def security_tools(store: SecurityStore) -> list[Callable[..., Any]]:
         return {"ok": True, "findings": store.list_findings(status)}
 
     def security_finding_update(
-        finding_id: str, status: str = "", pr_url: str = ""
+        finding_id: str,
+        status: str = "",
+        pr_url: str = "",
+        description: str | None = None,
     ) -> dict[str, Any]:
-        """Update a tracked finding's status (open|fixing|fixed|closed) and/or its
-        fix PR url. Use 'fixed' when the fix PR merged, then 'closed' to finish."""
-        if not status and not pr_url:
-            return {"error": "provide a status and/or pr_url"}
+        """Update a tracked finding's status (open|fixing|fixed|closed), its fix PR
+        url, and/or its description. Use 'fixed' when the fix PR merged, then
+        'closed' to finish. Pass `description` to correct prose that a status
+        change has invalidated -- a description is not append-only, and a stale
+        "PR #N is still open" inside one is read as a live claim."""
+        if not status and not pr_url and description is None:
+            return {"error": "provide a status, pr_url and/or description"}
         finding = store.update_finding(
-            finding_id, status=status or None, pr_url=pr_url if pr_url else None
+            finding_id,
+            status=status or None,
+            pr_url=pr_url if pr_url else None,
+            description=description,
         )
         if finding is None:
             return {"error": f"unknown finding: {finding_id}"}
@@ -157,11 +166,19 @@ def security_tools(store: SecurityStore) -> list[Callable[..., Any]]:
     security_finding_update.__name__ = "security_finding_update"
     security_finding_update.__coworker_schema__ = _schema(
         "security_finding_update",
-        "Update a finding's status (open|fixing|fixed|closed) and/or its fix PR url.",
+        "Update a finding's status (open|fixing|fixed|closed), its fix PR url, "
+        "and/or its description.",
         {
             "finding_id": {"type": "string", "description": "The finding id, e.g. F-abc123."},
             "status": {"type": "string", "description": _STATUS_HELP},
             "pr_url": {"type": "string", "description": "Fix PR url."},
+            "description": {
+                "type": "string",
+                "description": (
+                    "Replacement description. Use it to correct point-in-time "
+                    "claims a status change has invalidated."
+                ),
+            },
         },
         ["finding_id"],
     )
