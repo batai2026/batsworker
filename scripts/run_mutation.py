@@ -817,9 +817,14 @@ DEPENDENCY_DECLARATION_ARMS = (
     Arm(
         id="duplicate-a-different-package",
         kind=MUTANT,
-        description="a second declaration of `openai` in an extra -- not httpx",
-        pattern='browser = ["playwright>=1.44"]',
-        replacement='browser = ["playwright>=1.44", "openai>=1.0"]',
+        description="a second declaration of `openai` in a new extra -- not httpx",
+        # Anchored on the `[project.optional-dependencies]` header, NOT on a dependency
+        # line. The first version keyed on `browser = ["playwright>=1.44"]`, which a
+        # routine Dependabot bump to 1.65.3 erased -- the arm then missed with no defect
+        # present (#120). A table header carries no version, so it cannot rot that way;
+        # and the replacement states a bare name, so no version is copied anywhere.
+        pattern="[project.optional-dependencies]\n",
+        replacement='[project.optional-dependencies]\ndup = ["openai"]\n',
         why=(
             "proves the rule is about duplication rather than about httpx. A guard that "
             "only knows this one package leaves the next duplicate free to arrive, which "
