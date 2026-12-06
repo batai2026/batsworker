@@ -99,3 +99,17 @@ updates:
     commit-message:
       prefix: "deps"
     open-pull-requests-limit: 5
+    # `httpx` is ignored because the bump is unsatisfiable, not because it is
+    # undesirable: the inbound Telegram listener caps httpx on every release it has
+    # published, so a raised floor cannot resolve -- uv answers it by walking that
+    # listener several minor versions backwards, which is what PR #111 shipped under
+    # the title "6 updates". Left alone, the updater re-proposes that every week.
+    #
+    # The justification is checked, not trusted: if nothing installed still caps httpx,
+    # tests/test_declared_floors_are_resolvable.py fails and this entry must go, rather
+    # than quietly pinning us off every future httpx release. Deleting it is the point.
+    ignore:
+      - dependency-name: "httpx"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
