@@ -132,7 +132,7 @@ perfectly faithful to a wrong conclusion.
 | `.[dev]` still installs `httpx` through the core list, so deleting the declaration removes nothing | `tests/test_dependency_declarations.py`:134 |
 | The parser found something, so an empty set cannot pass as `0 == 0` | `tests/test_dependency_declarations.py`:163 |
 | Mutation target committed, including "duplicate a *different* package" and "duplicate under the other separator" | `scripts/run_mutation.py`:975 |
-| The reason is recorded where the declaration used to be | `pyproject.toml`:59 |
+| The reason is recorded where the declaration used to be | `pyproject.toml`:68 |
 
 Mutation result, re-run on this branch: 3/3 mutants `caught`, 1 control `green`, 0 arms
 never landed, 0 files un-restored (`python scripts/run_mutation.py --root . --only
