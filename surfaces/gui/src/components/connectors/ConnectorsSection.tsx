@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactElement } from "react";
 import {
   disconnectConnector,
   getCloudStatus,
@@ -36,7 +37,7 @@ export interface DetailProps {
 }
 
 // Bespoke pages register here; everything else gets GenericDetail below.
-const DETAIL_PAGES: Record<string, (p: DetailProps) => JSX.Element> = {
+const DETAIL_PAGES: Record<string, (p: DetailProps) => ReactElement> = {
   slack: (p) => <SlackDetail {...p} />,
   gmail: (p) => <GmailDetail {...p} />,
   google_calendar: (p) => <CalendarDetail {...p} />,

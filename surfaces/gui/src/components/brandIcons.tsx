@@ -4,6 +4,7 @@
 // tiles use currentColor so they stay legible in dark mode. Unknown connectors fall
 // back to the neutral plug glyph so new descriptors degrade gracefully.
 
+import type { ReactElement } from "react";
 import { Icon } from "./Icon";
 
 const ALIAS: Record<string, string> = {
@@ -119,7 +120,7 @@ function Telegram({ s }: { s: number }) {
   );
 }
 
-const MARKS: Record<string, (p: { s: number }) => JSX.Element> = {
+const MARKS: Record<string, (p: { s: number }) => ReactElement> = {
   gmail: Gmail,
   google_calendar: GoogleCalendar,
   google_drive: GoogleDrive,
