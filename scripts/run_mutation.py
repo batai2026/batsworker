@@ -536,6 +536,71 @@ PUSH_COVERAGE_ARMS = (
 )
 
 
+# `docs/lessons.md` is the tracked mirror of the local ledger, and every claim in it is a
+# `path:line` citation -- a derived fact. Two of its reverse guards live inside
+# tests/test_lessons_anchors.py and call `_problems()` directly, which is exactly the
+# shape AGENTS.md 10.5 warns about: break the *wiring* between the document check and its
+# callers and the function-level guards stay green while the document goes unchecked.
+#
+# So the mutants are aimed at the two layers separately:
+#   * parser-level  -- an empty citation set, which must not be 0 == 0
+#   * wiring-level  -- the real-document check no longer asserting anything
+# plus a control that adds an unreferenced helper (changes the file, violates no rule).
+LESSONS_ANCHOR_ARMS = (
+    Arm(
+        id="citation-parser-matches-nothing",
+        kind=MUTANT,
+        description="the citation parser returns an empty list, so no claim is checked",
+        pattern=(
+            "    found: list[tuple[str, int]] = []\n"
+            "    for pattern in (_JOINT, _SPLIT):\n"
+        ),
+        replacement=(
+            "    return []  # mutation: the parser finds nothing\n"
+            "    found: list[tuple[str, int]] = []\n"
+            "    for pattern in (_JOINT, _SPLIT):\n"
+        ),
+        why=(
+            "with an empty citation set the document check iterates over nothing and "
+            "passes; only test_every_citation_resolves_to_a_real_line's `assert entries` "
+            "turns that into a red, and only if the check is wired to real text"
+        ),
+    ),
+    Arm(
+        id="document-check-stops-consuming-the-checker",
+        kind=MUTANT,
+        description="the real-document check no longer calls _problems()",
+        pattern=(
+            "    entries = _citations(text)\n"
+            "    return _problems(root or REPO_ROOT, text), entries\n"
+        ),
+        replacement=(
+            "    entries = _citations(text)\n"
+            "    return [], entries  # mutation: the document goes unchecked\n"
+        ),
+        why=(
+            "AGENTS.md 10.5, aimed at the wiring layer: every other reverse guard in this "
+            "file calls _problems() itself, so they all stay green while the actual "
+            "document goes unverified"
+        ),
+    ),
+    Arm(
+        id="harmless-helper",
+        kind=CONTROL,
+        description="add a helper that no check depends on",
+        pattern='_MAX_RANGE = 200\n',
+        replacement=(
+            '_MAX_RANGE = 200\n'
+            "\n"
+            "\n"
+            "def _mutation_control_helper() -> None:\n"
+            '    """A function nothing calls; violates no rule."""\n'
+        ),
+        why="if this turns the suite red, every CAUGHT above means nothing",
+    ),
+)
+
+
 # The 2026-12-02 failure in one sentence: v1.0.7 was published with draft=false,
 # prerelease=false and all 14 assets, but `/releases/latest` still resolved to
 # v1.0.5, so every installed client was told it was up to date. No build failed,
@@ -926,6 +991,16 @@ TARGETS: tuple[Target, ...] = (
         rationale=(
             "the 2026-12-02 silent upgrade failure: v1.0.7 published while "
             "/releases/latest still served v1.0.5, with nothing red anywhere"
+        ),
+    ),
+    Target(
+        id="lessons_anchors",
+        path="tests/test_lessons_anchors.py",
+        tests=("tests/test_lessons_anchors.py", "tests/test_docs_index.py"),
+        arms=LESSONS_ANCHOR_ARMS,
+        rationale=(
+            "a lessons doc that cites `path:line` is a page of derived facts; unpinned "
+            "they rot silently and still read as checked (AGENTS.md 1.2 / 3.2)"
         ),
     ),
 )
