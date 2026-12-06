@@ -429,6 +429,11 @@ class SettingsMixin(ManagerBase):
                 if body.get("pr_url") is not None
                 else None
             ),
+            description=(
+                str(body.get("description"))
+                if body.get("description") is not None
+                else None
+            ),
         )
         if finding is None:
             return {"ok": False, "error": f"unknown finding: {finding_id}"}
