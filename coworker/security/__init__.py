@@ -145,6 +145,7 @@ class SecurityStore:
         *,
         status: Optional[str] = None,
         pr_url: Optional[str] = None,
+        description: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         with self._lock:
             findings = self._load()
@@ -157,6 +158,14 @@ class SecurityStore:
                         f["status"] = st
                 if pr_url is not None:
                     f["pr_url"] = (pr_url or "").strip()
+                # A description carries point-in-time claims ("PR #N is still
+                # open") that a later status flip can invalidate. Without this
+                # the ledger can only ever append contradictions: the call that
+                # marks a finding fixed has no way to correct the sentence that
+                # says it is not. Editing is the only repair, so it has to be
+                # reachable from the same surface as the status change.
+                if description is not None:
+                    f["description"] = (description or "").strip()
                 f["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 self._save(findings)
                 return f

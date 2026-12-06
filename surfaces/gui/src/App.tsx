@@ -1267,7 +1267,7 @@ export function App() {
                     onResolve={(_id, answer) => answerQuestion(answer)}
                     compact
                   />
-                ) : sessionInbox[0] ? (
+                ) : sessionInbox?.[0] ? (
                   // Unattended session blocked on an Inbox item — answer it in context.
                   <InboxItemCard item={sessionInbox[0]} onResolve={resolveSessionInbox} compact />
                 ) : undefined

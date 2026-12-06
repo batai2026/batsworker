@@ -1653,7 +1653,12 @@ export async function getInbox(sessionId?: string, state?: string): Promise<Inbo
   if (sessionId) q.set("session_id", sessionId);
   if (state) q.set("state", state);
   const res = await fetch(`${httpBase()}/v1/inbox?${q.toString()}`);
-  return (await res.json()).items;
+  // The desktop shell can reach this without a valid token: the sidecar then answers
+  // 401 with `{"error": ...}` and `fetch` does not reject on HTTP status. Returning the
+  // missing field verbatim handed `undefined` to useState, which crashed App.tsx on
+  // `sessionInbox[0]`. Every other list helper here already ends in `?? []`.
+  const body = await res.json();
+  return Array.isArray(body?.items) ? body.items : [];
 }
 
 export async function resolveInboxItem(
