@@ -684,7 +684,7 @@ AUDIT_NOTE_ARMS = (
 # test notices both shapes coming back, and that a harmless rewrap still passes.
 _FLOOR_SENTENCE = (
     "The version floors in `pyproject.toml` (e.g.\n"
-    "  `pypdf>=7.1.1`) remain the review-time control for the first two."
+    "  `pypdf>=7.2.0`) remain the review-time control for the first two."
 )
 VERSION_FLOOR_ARMS = (
     Arm(
@@ -706,7 +706,7 @@ VERSION_FLOOR_ARMS = (
         pattern=_FLOOR_SENTENCE,
         replacement=(
             "The version floors in `pyproject.toml` (e.g.\n"
-            "  `pypdf>=7.1.1,<7`) remain the review-time control for the first two."
+            "  `pypdf>=7.2.0,<7`) remain the review-time control for the first two."
         ),
         why="pyproject's comment failed on the bound, not the floor; both are checked",
     ),
@@ -717,7 +717,7 @@ VERSION_FLOOR_ARMS = (
         pattern=_FLOOR_SENTENCE,
         replacement=(
             "The version floors in `pyproject.toml` (e.g.\n"
-            "  `pypdf>=7.1.1`, `tzdata>=2024.1`) remain the review-time control."
+            "  `pypdf>=7.2.0`, `tzdata>=2024.1`) remain the review-time control."
         ),
         why="a dependency with no bound must be reported, not skipped (0 == 0 guard)",
     ),
@@ -727,7 +727,7 @@ VERSION_FLOOR_ARMS = (
         description="same citation, joined onto one line",
         pattern=_FLOOR_SENTENCE,
         replacement=(
-            "The version floors in `pyproject.toml` (e.g. `pypdf>=7.1.1`) remain the "
+            "The version floors in `pyproject.toml` (e.g. `pypdf>=7.2.0`) remain the "
             "review-time control for the first two."
         ),
         why="if a reflow goes red, the three mutants above prove nothing",

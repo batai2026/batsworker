@@ -228,9 +228,23 @@ def test_the_declaration_is_parseable_and_not_vacuous():
     """If this collapses to an empty table, every other assertion here is 0 == 0."""
     table = declared()
     assert table, "parsed no runtime dependencies from pyproject.toml"
-    # The regression case, pinned: a parser change must not quietly stop seeing pypdf.
-    assert table.get("pypdf") == ("7.1.1", "8"), (
-        f"pypdf parsed as {table.get('pypdf')}; floor/ceiling split is broken"
+    # The regression case: a parser change must not quietly stop seeing pypdf. The
+    # declared floor and ceiling are *not* written down here -- an earlier version
+    # hardcoded ("7.1.1", "8"), so a legitimate bump to 7.2.0 turned this red while the
+    # parser was fine (AGENTS.md 1.2: recompute a derived value, never restate it). What
+    # is pinned is that the module's parse of `pypdf` equals what the line literally says,
+    # read with a regex that lives in *this* test. Deriving both sides through the module's
+    # own `parse_bounds` would make the assertion 0 == 0 the moment `_OP` regressed.
+    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    line = next(d for d in pyproject["project"]["dependencies"] if d.startswith("pypdf"))
+    lit_floor = re.search(r">=\s*([0-9][0-9A-Za-z.\-]*)", line)
+    lit_ceiling = re.search(r"<\s*([0-9][0-9A-Za-z.\-]*)", line)
+    assert lit_floor and lit_ceiling, (
+        f"pyproject.toml no longer declares pypdf with both bounds: {line!r}"
+    )
+    assert table.get("pypdf") == (lit_floor.group(1), lit_ceiling.group(1)), (
+        f"pypdf parsed as {table.get('pypdf')}, but the line says "
+        f"({lit_floor.group(1)}, {lit_ceiling.group(1)}); floor/ceiling split is broken"
     )
     # A marker-bearing entry and an unbounded one, so both shapes stay parseable.
     assert table.get("tzdata") == (None, None), "marker-only dependency misparsed"
@@ -254,6 +268,7 @@ def test_cited_bounds_agree_with_pyproject():
 def test_the_regression_case_is_actually_reachable():
     """The pre-#71 value must be *caught*, not merely absent from today's file."""
     table = declared()
+    current_floor = table["pypdf"][0]
 
     stale = "the floors (e.g. `pypdf>=6.21.4`) remain the review-time control"
     found = problems(stale, table)
@@ -261,8 +276,11 @@ def test_the_regression_case_is_actually_reachable():
         "the pre-#71 citation was not flagged; the floor comparison is not live"
     )
 
-    fixed = "the floors (e.g. `pypdf>=7.1.1`) remain the review-time control"
-    assert problems(fixed, table) == [], (
+    # The control half: today's declared floor must pass. Read from the declaration, not
+    # copied into this test -- the copied `7.1.1` went stale the moment Dependabot bumped
+    # the pin, which is the very failure this module exists to catch.
+    current = f"the floors (e.g. `pypdf>={current_floor}`) remain the review-time control"
+    assert problems(current, table) == [], (
         "the corrected sentence does not pass; the check cannot tell right from wrong"
     )
 
@@ -274,10 +292,14 @@ def test_a_restated_upper_bound_is_checked_too():
     first version of this module missed by matching ceilings independently.
     """
     table = declared()
-    assert problems("`pypdf>=7.1.1,<7`", table), "a stale upper bound must be caught"
-    assert problems("`pypdf>=7.1.1,<8`", table) == [], "the real bound must pass"
+    floor, ceiling = table["pypdf"]
+    stale_ceiling = f"{ceiling}.1"  # any ceiling that is not the declared one
+    assert problems(f"`pypdf>={floor},<{stale_ceiling}`", table), (
+        "a stale upper bound must be caught"
+    )
+    assert problems(f"`pypdf>={floor},<{ceiling}`", table) == [], "the real bound must pass"
     # A ceiling with no floor still has to be seen.
-    assert problems("`pypdf<7`", table), "a bare stale ceiling must be caught"
+    assert problems(f"`pypdf<{stale_ceiling}`", table), "a bare stale ceiling must be caught"
 
 
 def test_a_cited_bound_with_no_declaration_is_flagged():
