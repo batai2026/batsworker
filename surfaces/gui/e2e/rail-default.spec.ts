@@ -29,6 +29,49 @@ test("rail is hidden by default; the toggle persists across restarts", async ({ 
   await expect(page.getByTestId("rail-toggle-artifacts")).toHaveCount(0);
 });
 
+test("⌘⇧B / Ctrl+Shift+B toggles the rail, and the title advertises it", async ({ page }) => {
+  await clearRailPref(page);
+  await expect(page.getByTestId("rail-toggle-artifacts")).toHaveCount(0);
+
+  // The chord is a real keyboard event through the app's window listener, not a click.
+  await page.keyboard.press("Control+Shift+B");
+  await expect(page.getByTestId("rail-toggle-artifacts")).toBeVisible();
+  // The hover title names the chord, so the affordance is discoverable. The accessible
+  // name comes from aria-label (a plain "Hide side panel"), so assert the attribute.
+  const toggle = page.locator('button[title="Hide side panel (⇧⌘B)"]');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-label", "Hide side panel");
+
+  // ⌘B must still collapse the LEFT nav only — one keystroke must not move two panels.
+  const railStillOpen = page.getByTestId("rail-toggle-artifacts");
+  await page.keyboard.press("Control+B");
+  await expect(railStillOpen).toBeVisible();
+
+  await page.keyboard.press("Control+Shift+B");
+  await expect(page.getByTestId("rail-toggle-artifacts")).toHaveCount(0);
+});
+
+test("the rail chord is inert on surfaces that render no rail", async ({ page }) => {
+  await clearRailPref(page);
+  // Settings renders no rail, so the chord must not flip the persisted preference —
+  // otherwise the user returns to a session and finds the panel silently gone.
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("heading", { name: "General" })).toBeVisible();
+
+  await page.keyboard.press("Control+Shift+B");
+  // The stored preference is the thing that leaks across surfaces; assert it directly
+  // rather than inferring it from a panel that is absent by definition here.
+  const stored = await page.evaluate(() => localStorage.getItem("coworker:rail-hidden:v1"));
+  expect(stored).not.toBe("0"); // "0" is what setRailHiddenPersist(false) writes
+
+  // And in a session the rail is still hidden...
+  await page.reload();
+  await expect(page.getByTestId("rail-toggle-artifacts")).toHaveCount(0);
+  // ...while the chord does work here, so the assertion above is not vacuous.
+  await page.keyboard.press("Control+Shift+B");
+  await expect(page.getByTestId("rail-toggle-artifacts")).toBeVisible();
+});
+
 test("an artifact chip force-shows the rail without overwriting the hidden preference", async ({ page }) => {
   await clearRailPref(page);
   // "show the report" makes the fixture echo carry an [artifact:] chip.
