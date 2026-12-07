@@ -245,6 +245,47 @@ def test_shipped_arm_ids_are_unique():
 
 
 # ---------------------------------------------------------------------------
+# Arms that build their mutation must not be able to lie about it
+#
+# 2026-12-07: a routine bump of the pypdf pin to 7.2.0 left five arms whose patterns
+# still said `7.1.1` / `1.44`. They reported `miss` -- "the anchor is gone" -- which is
+# the right symptom, but only because two checks below existed. The arms now take their
+# anchors from the declaration at run time; these keep that honest.
+# ---------------------------------------------------------------------------
+
+def test_a_frozen_literal_that_is_gone_is_reported_not_skipped():
+    """The shape that broke: a pattern carrying a version that has since moved."""
+    arm = rm.Arm(id="stale", kind=rm.MUTANT, description="frozen literal",
+                 pattern="`pypdf>=1.0.0`) remain", replacement="x")
+    target = rm.Target(id="probe", path="SECURITY.md",
+                       tests=("tests/test_version_floors.py",), arms=(arm,))
+    problems = rm.check_anchoring(target, REPO_ROOT)
+    assert len(problems) == 1, problems
+
+
+def test_a_builder_that_finds_nothing_is_reported_not_skipped():
+    arm = rm.Arm(id="dead", kind=rm.MUTANT, description="builder finds nothing",
+                 pattern="", replacement="", build=lambda text: None)
+    target = rm.Target(id="probe", path="SECURITY.md",
+                       tests=("tests/test_version_floors.py",), arms=(arm,))
+    problems = rm.check_anchoring(target, REPO_ROOT)
+    assert len(problems) == 1, problems
+
+
+def test_a_builder_mutation_outside_the_citation_grammar_is_refused():
+    """A bare `7.2.0.0` is invisible to the guard, so it would read as `missed`.
+
+    That is a false "the test is blind" verdict, and it happened on the first attempt at
+    this fix. `_cite` refuses it instead, so the arm is reported as unable to land.
+    """
+    sentence = ("The version floors in `pyproject.toml` (e.g.\n"
+                "  `pypdf>=7.2.0`) remain the review-time control")
+    assert rm._cite(sentence, "7.2.0.0") is None
+    assert rm._cite(sentence, "pypdf>=7.2.0") is not None
+    assert rm._cite(sentence, "pypdf>=7.2.0", "tzdata>=2024.1") is not None
+
+
+# ---------------------------------------------------------------------------
 # AGENTS.md 11.2.1: the reverse-verification has to live in the repo
 # ---------------------------------------------------------------------------
 
