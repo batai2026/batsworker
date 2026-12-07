@@ -52,9 +52,10 @@ import hashlib
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 # ---------------------------------------------------------------------------
 # Data model
@@ -87,11 +88,17 @@ class Arm:
     pattern: str                  # LF form; leading whitespace is significant
     replacement: str
     why: str = ""
+    # A pattern that embeds a version literal rots the day that version moves. Arms about
+    # the declaration may ship a builder that reads the pin out of `pyproject.toml` at run
+    # time instead; the callable receives the normalised file text and returns the text
+    # with the mutation applied, or None when its own anchor no longer occurs. An arm with
+    # a builder ignores `pattern`/`replacement`, which are then documentation only.
+    build: Callable[[str], "str | None"] | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in (MUTANT, CONTROL):
             raise ValueError(f"arm {self.id}: kind must be mutant/control, got {self.kind!r}")
-        if not self.pattern:
+        if not self.pattern and self.build is None:
             raise ValueError(f"arm {self.id}: empty pattern")
 
 
@@ -179,6 +186,14 @@ def apply_arm(text: str, arm: Arm) -> tuple[str, str]:
     did not. Rule 2: callers must treat the second case as a failure; the reason
     string exists so the report can say *why* the mutant never landed.
     """
+    if arm.build is not None:
+        mutated = arm.build(text)
+        if mutated is None:
+            return text, "builder found no anchor in the LF-normalised file"
+        if mutated == text:
+            return text, "replacement reproduced the original bytes"
+        return mutated, ""
+
     if arm.pattern not in text:
         return text, "pattern not found in the LF-normalised file"
     mutated = text.replace(arm.pattern, arm.replacement, 1)
@@ -304,6 +319,10 @@ def check_anchoring(target: Target, root: Path) -> list[str]:
         return [f"{target.path}: missing"]
     text, _ = read_normalised(path)
     for arm in target.arms:
+        if arm.build is not None:
+            if arm.build(text) is None:
+                problems.append(f"{target.id}/{arm.id}: builder found no anchor in {target.path}")
+            continue
         if arm.pattern not in text:
             problems.append(f"{target.id}/{arm.id}: pattern does not occur in {target.path}")
     for test in target.tests:
@@ -742,25 +761,126 @@ AUDIT_NOTE_ARMS = (
 )
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _declared_floor(name: str) -> str:
+    """The floor `pyproject.toml` currently declares for `name`.
+
+    Read at run time, never copied in. An arm that anchors on a literal like `pypdf>=7.1.1`
+    stops landing the moment Dependabot moves that pin -- which is exactly what happened on
+    2026-12-07, when a routine bump to 7.2.0 left four arms marked `miss` and one target
+    with no working anchor at all. Reading the declaration is also the honest shape: the
+    arm is "restore an *older* floor", not "restore 6.21.4 in particular".
+    """
+    deps = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    for spec in deps["project"]["dependencies"]:
+        if spec.split(";", 1)[0].strip().lower().startswith(name.lower()):
+            m = re.search(r">=\s*(\d[0-9A-Za-z.\-]*)", spec)
+            if m:
+                return m.group(1)
+    raise LookupError(f"no floor declared for {name} in pyproject.toml")
+
+
+# A citation the guard can actually read: a package name followed by at least one bound.
+# `test_version_floors` locates citations with this same shape, so a mutation that leaves
+# the grammar (say a bare `7.2.0.0` with no name) is invisible to the test and would be
+# reported as `missed` -- a false "the guard is blind" reading. Cheap to check, so check.
+_WELL_FORMED = re.compile(
+    r"[A-Za-z][A-Za-z0-9_.\-]*"
+    r"(?:\s*[<>]=?\s*\d[A-Za-z0-9.\-]*(?:\s*,\s*[<>]=?\s*\d[A-Za-z0-9.\-]*)*)"
+)
+
+
+def _cite(sentence: str, *clauses: str) -> str | None:
+    """Swap the `e.g. ...` citation in the SECURITY.md sentence for `clauses`.
+
+    Each clause is one backticked, parseable `name<bound>` group; they are written as a
+    comma-separated list, the way prose in this file lists citations. Returns None when the
+    sentence has no citation slot, when there are no clauses, or when any clause is not
+    something the guard could parse -- all of which are "this arm cannot land", which the
+    anchoring check then reports rather than hides.
+    """
+    if not clauses or not all(_WELL_FORMED.fullmatch(c) for c in clauses):
+        return None
+    spec = "`, `".join(clauses)
+    pat = re.compile(r"(\(e\.g\.[\s\S]*?`)[^`]*(`\) remain the review-time control)")
+    new, n = pat.subn(lambda m: f"{m.group(1)}{spec}{m.group(2)}", sentence, count=1)
+    return new if n else None
+
+
+def _lifeline(text: str) -> tuple[str, str] | None:
+    """`(current citation, whole sentence)` for the sentence that cites the pypdf floor.
+
+    Both halves are read from the file, so nothing here goes stale: the sentence is
+    located by its stable wording, not by the version inside it.
+    """
+    m = re.search(r"The version floors in `pyproject\.toml`[\s\S]*?`\) remain the "
+                  r"review-time control", text)
+    if not m:
+        return None
+    sentence = m.group(0)
+    cited = re.search(r"`([^`]+)`\) remain", sentence)
+    return (cited.group(1) if cited else ""), sentence
+
+
 # SECURITY.md cites the pypdf floor as the review-time control. That sentence is a copy
 # of pyproject's declaration, and after PR #71 raised the pin it still said 6.21.4 -- one
 # whole major behind -- with nothing red. pyproject's own comment above the pin had the
 # same failure on the upper bound (`<7` while the pin said `<8`). These arms prove the
 # test notices both shapes coming back, and that a harmless rewrap still passes.
-_FLOOR_SENTENCE = (
-    "The version floors in `pyproject.toml` (e.g.\n"
-    "  `pypdf>=7.1.1`) remain the review-time control for the first two."
-)
+#
+# The arms build their pattern from the live declaration (`_declared_floor`) rather than
+# from a frozen copy of it. Freezing the version is what broke them on 2026-12-07: the pin
+# moved to `7.2.0`, the patterns still said `7.1.1`, and all four arms reported `miss`.
+# A mutant whose anchor no longer exists is not evidence, so it must not be allowed to
+# exist -- hence builders, plus the anchoring check that already fails the run.
+def _mutant_stale_floor(text: str) -> str | None:
+    found = _lifeline(text)
+    if found is None:
+        return None
+    cited, sentence = found
+    name = cited.split(">")[0].split("<")[0].strip()
+    new = _cite(sentence, f"{name}>={_declared_floor('pypdf')}.0")
+    return text.replace(sentence, new, 1) if new else None
+
+
+def _mutant_stale_upper_bound(text: str) -> str | None:
+    found = _lifeline(text)
+    if found is None:
+        return None
+    cited, sentence = found
+    new = _cite(sentence, f"{cited},<7")
+    return text.replace(sentence, new, 1) if new else None
+
+
+def _mutant_bound_for_unbounded(text: str) -> str | None:
+    found = _lifeline(text)
+    if found is None:
+        return None
+    cited, sentence = found
+    name = cited.split(">")[0].split("<")[0].strip()
+    new = _cite(sentence, f"{name}>={_declared_floor('pypdf')}", "tzdata>=2024.1")
+    return text.replace(sentence, new, 1) if new else None
+
+
+def _control_rewrap(text: str) -> str | None:
+    found = _lifeline(text)
+    if found is None:
+        return None
+    _, sentence = found
+    one_line = " ".join(sentence.split())
+    return text.replace(sentence, one_line, 1) if one_line != sentence else None
+
+
 VERSION_FLOOR_ARMS = (
     Arm(
         id="restore-the-stale-floor",
         kind=MUTANT,
-        description="the pre-#71 floor comes back: `pypdf>=6.21.4`",
-        pattern=_FLOOR_SENTENCE,
-        replacement=(
-            "The version floors in `pyproject.toml` (e.g.\n"
-            "  `pypdf>=6.21.4`) remain the review-time control for the first two."
-        ),
+        description="an older floor comes back in place of the declared one",
+        pattern="<built from the declared floor at run time>",
+        replacement="<the declared floor with its last segment advanced>",
+        build=_mutant_stale_floor,
         why="the exact text that survived PR #71 (F-a3d4352e): a restated floor rots "
             "silently, and this one sat a whole major behind the real pin",
     ),
@@ -768,33 +888,27 @@ VERSION_FLOOR_ARMS = (
         id="restate-a-stale-upper-bound",
         kind=MUTANT,
         description="a ceiling is restated next to the real floor, and it is the old one",
-        pattern=_FLOOR_SENTENCE,
-        replacement=(
-            "The version floors in `pyproject.toml` (e.g.\n"
-            "  `pypdf>=7.1.1,<7`) remain the review-time control for the first two."
-        ),
+        pattern="<built from the current citation at run time>",
+        replacement="<the same citation plus `,<7`>",
+        build=_mutant_stale_upper_bound,
         why="pyproject's comment failed on the bound, not the floor; both are checked",
     ),
     Arm(
         id="cite-a-bound-for-an-unbounded-dep",
         kind=MUTANT,
         description="`tzdata` is declared with no bounds, but gets a floor cited for it",
-        pattern=_FLOOR_SENTENCE,
-        replacement=(
-            "The version floors in `pyproject.toml` (e.g.\n"
-            "  `pypdf>=7.1.1`, `tzdata>=2024.1`) remain the review-time control."
-        ),
+        pattern="<built from the current citation at run time>",
+        replacement="<the same citation plus `tzdata>=2024.1`>",
+        build=_mutant_bound_for_unbounded,
         why="a dependency with no bound must be reported, not skipped (0 == 0 guard)",
     ),
     Arm(
         id="control-rewrap-the-same-sentence",
         kind=CONTROL,
         description="same citation, joined onto one line",
-        pattern=_FLOOR_SENTENCE,
-        replacement=(
-            "The version floors in `pyproject.toml` (e.g. `pypdf>=7.1.1`) remain the "
-            "review-time control for the first two."
-        ),
+        pattern="<the live sentence, as written>",
+        replacement="<the same sentence on one line>",
+        build=_control_rewrap,
         why="if a reflow goes red, the three mutants above prove nothing",
     ),
 )
@@ -867,6 +981,28 @@ _PJ_DEV_REPLACEMENT = (
     '    "httpx",\n'
     '    # httpx is NOT repeated here on purpose.'
 )
+
+
+def _mutant_duplicate_in_extra(text: str) -> str | None:
+    """Put a second copy of a *core* dependency into the `browser` extra.
+
+    Both halves are read live. The earlier version anchored on
+    `browser = ["playwright>=1.44"]`; a routine Dependabot bump of that pin to 1.65.3
+    silently retired the arm, so the rule "duplication is what breaks the updater, not
+    httpx" was no longer demonstrated by anything. The package name is lifted from the
+    real core list too, so this stays a duplicate even if `openai` is ever dropped.
+    """
+    line = re.search(r'^browser = \["[^"]+"\]$', text, re.M)
+    if not line:
+        return None
+    core = re.search(r'^    "([A-Za-z][A-Za-z0-9_.\-]*)(?:\[[^\]]*\])?[><=!~]',
+                     text, re.M)
+    if not core:
+        return None
+    extra = f'{line.group(0)[:-1]}, "{core.group(1)}"]'
+    return text.replace(line.group(0), extra, 1)
+
+
 DEPENDENCY_DECLARATION_ARMS = (
     Arm(
         id="reintroduce-the-dev-httpx",
@@ -883,8 +1019,9 @@ DEPENDENCY_DECLARATION_ARMS = (
         id="duplicate-a-different-package",
         kind=MUTANT,
         description="a second declaration of `openai` in an extra -- not httpx",
-        pattern='browser = ["playwright>=1.44"]',
-        replacement='browser = ["playwright>=1.44", "openai>=1.0"]',
+        pattern="<built from the live `browser = [...]` line at run time>",
+        replacement="<the same line plus a second copy of a core dependency>",
+        build=_mutant_duplicate_in_extra,
         why=(
             "proves the rule is about duplication rather than about httpx. A guard that "
             "only knows this one package leaves the next duplicate free to arrive, which "

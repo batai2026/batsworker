@@ -229,12 +229,31 @@ def md_files(root: Path):
 # --------------------------------------------------------------------------- tests
 
 
+def declared_field(name: str, field: str) -> str | None:
+    """Read a single `name<op>version` clause out of the declaration itself.
+
+    Independent of the module's own parser on purpose: deriving *both* sides from
+    `declared()` would turn every assertion below into `0 == 0` the moment that
+    parser regressed (AGENTS.md section 10.5).
+    """
+    for dep in tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["dependencies"]:
+        if not dep.startswith(name):
+            continue
+        m = re.search(rf"\{field}\s*([0-9][0-9A-Za-z.\-]*)", dep)
+        if m:
+            return m.group(1)
+    return None
+
+
 def test_the_declaration_is_parseable_and_not_vacuous():
     """If this collapses to an empty table, every other assertion here is 0 == 0."""
     table = declared()
     assert table, "parsed no runtime dependencies from pyproject.toml"
-    # The regression case, pinned: a parser change must not quietly stop seeing pypdf.
-    assert table.get("pypdf") == ("7.1.1", "8"), (
+    # The regression case: a parser change must not quietly stop seeing pypdf. What is
+    # pinned is that the parse agrees with the line as literally written -- not the
+    # version it currently reads, which Dependabot moves. An earlier version hardcoded
+    # ("7.1.1", "8") and went red on a legitimate bump to 7.2.0 while the parser was fine.
+    assert table.get("pypdf") == (declared_field("pypdf", ">="), declared_field("pypdf", "<")), (
         f"pypdf parsed as {table.get('pypdf')}; floor/ceiling split is broken"
     )
     # A marker-bearing entry and an unbounded one, so both shapes stay parseable.
@@ -266,8 +285,11 @@ def test_the_regression_case_is_actually_reachable():
         "the pre-#71 citation was not flagged; the floor comparison is not live"
     )
 
-    fixed = "the floors (e.g. `pypdf>=7.1.1`) remain the review-time control"
-    assert problems(fixed, table) == [], (
+    # The control half: today's declared floor must pass, read from the declaration rather
+    # than copied in. A copied `7.1.1` went stale the moment the pin moved, which is the
+    # very failure this module exists to catch.
+    current = f"the floors (e.g. `pypdf>={declared_field('pypdf', '>=')}`) remain the review-time control"
+    assert problems(current, table) == [], (
         "the corrected sentence does not pass; the check cannot tell right from wrong"
     )
 
@@ -279,15 +301,19 @@ def test_a_restated_upper_bound_is_checked_too():
     first version of this module missed by matching ceilings independently.
     """
     table = declared()
-    assert problems("`pypdf>=7.1.1,<7`", table), "a stale upper bound must be caught"
-    assert problems("`pypdf>=7.1.1,<8`", table) == [], "the real bound must pass"
+    floor = declared_field("pypdf", ">=")
+    ceiling = declared_field("pypdf", "<")
+    # A ceiling that cannot equal the declared one, derived rather than restated.
+    stale_ceiling = f"{ceiling}.1"
+    assert problems(f"`pypdf>={floor},<{stale_ceiling}`", table), "a stale upper bound must be caught"
+    assert problems(f"`pypdf>={floor},<{ceiling}`", table) == [], "the real bound must pass"
     # A ceiling with no floor still has to be seen.
-    assert problems("`pypdf<7`", table), "a bare stale ceiling must be caught"
+    assert problems(f"`pypdf<{stale_ceiling}`", table), "a bare stale ceiling must be caught"
 
 
 def test_a_cited_bound_with_no_declaration_is_flagged():
     """An unparseable package must not be skipped silently (0 == 0 protection)."""
-    table = {"pypdf": ("7.1.1", "8"), "other": (None, None)}
+    table = {"pypdf": (declared_field("pypdf", ">="), declared_field("pypdf", "<")), "other": (None, None)}
     assert problems("`other>=1.2.3`", table), (
         "a package whose floor is unknown must be reported, not ignored"
     )
