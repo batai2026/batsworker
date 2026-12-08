@@ -108,22 +108,11 @@
 
 # --- not compiled into any released artefact ---
 
-[[IgnoredVulns]]
-id = "GHSA-wrw7-89jp-8q8g"
-# RUSTSEC-2024-0429. Kept: there is no version of this to upgrade to.
-# glib 0.18.5 is what gtk 0.18.2 requires (^0.18); the advisory is patched at
-# >= 0.20.0. gtk 0.19.0 already wants glib ^0.22, but tauri 2.12.5 — and even
-# the newest published tauri, 2.12.6 — still declares gtk ^0.18, so the gtk-rs
-# move has to happen upstream first. Reached only through Tauri's GTK layer, and
-# release.yml ships macOS + Windows only, so it is in no released binary.
-# The unsoundness is VariantStrIter; nothing in this codebase constructs one.
-effectiveUntil = 2027-03-01
-reason = "glib VariantStrIter unsoundness, patched only at glib >= 0.20.0. gtk 0.18.2 pins glib ^0.18 and tauri still requires gtk ^0.18 (checked tauri 2.12.6, the newest published release), so no legal upgrade exists from here — the fix is gtk-rs releasing a tauri-consumable gtk 0.19+. Linux GTK layer only; release.yml builds macOS arm64/x64 and Windows, so it is not in any shipped artefact, and this codebase never constructs a VariantStrIter."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0370"
-effectiveUntil = 2027-08-01
-reason = "proc-macro-error 1.0.4 is unmaintained. Build-time only and not built for Windows: its only edges are glib-macros 0.18.5 and gtk3-macros 0.18.2, both behind Tauri's Linux GTK layer, and neither is in the windows fingerprint set. No fixed version exists; removal requires gtk-rs to drop it."
+# GHSA-wrw7-89jp-8q8g (glib) and RUSTSEC-2024-0370 (proc-macro-error) were removed
+# 2026-12-08 along with the tauri 2.13 upgrade, which is exactly the upstream
+# "gtk-rs move" their reasons were waiting for: tauri 2.13 pulls glib 0.22.x so
+# the advisory (patched >= 0.20.0) no longer applies, and glib-macros 0.22 /
+# gtk3-macros 0.19 no longer use proc-macro-error at all.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"

@@ -76,10 +76,7 @@ except ModuleNotFoundError:  # pragma: no cover - the 3.10 floor
 # UNMAPPED report names the id so the fix is obvious. Keys are lowercase so a
 # case change in an id cannot silently unmapped an entry.
 ADVISORIES: dict[str, dict] = {
-    # glib VariantStrIter unsoundness. gtk 0.18.2 pins glib ^0.18; patched >= 0.20.0.
-    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0"},
-    # The five below have no published fix -- every version is affected.
-    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None},
+    # The four below have no published fix -- every version is affected.
     "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2026-0370": {"package": "zvariant", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2026-0371": {"package": "zbus_names", "ecosystem": "crates.io", "fixed_at": None},
@@ -107,6 +104,12 @@ ADVISORIES: dict[str, dict] = {
     "rustsec-2026-0369": {"package": "zip", "ecosystem": "crates.io", "fixed_at": "9.0.0"},
     "rustsec-2026-0194": {"package": "quick-xml", "ecosystem": "crates.io", "fixed_at": "0.41.0"},
     "rustsec-2026-0195": {"package": "quick-xml", "ecosystem": "crates.io", "fixed_at": "0.41.0"},
+    # Deleted 2026-12-08 with the tauri 2.13 upgrade: glib moved to 0.22.x (past
+    # fixed_at 0.20.0) and proc-macro-error's only parents (glib-macros 0.18.5,
+    # gtk3-macros 0.18.2) no longer exist in the graph. Kept so a hand re-add is
+    # DEAD, not UNMAPPED.
+    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0"},
+    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0075": {"package": "unic-char-range", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0080": {"package": "unic-common", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0081": {"package": "unic-char-property", "ecosystem": "crates.io", "fixed_at": None},
