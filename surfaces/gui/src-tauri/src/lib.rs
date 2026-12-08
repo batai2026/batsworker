@@ -1122,8 +1122,7 @@ pub fn run() {
             let tray_icon = tauri::image::Image::new(include_bytes!("../icons/tray.rgba"), 44, 44);
             TrayIconBuilder::new()
                 .tooltip("OpenWorker")
-                .icon(tray_icon)
-                .icon_as_template(true)
+                .icon_templated(tray_icon)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),

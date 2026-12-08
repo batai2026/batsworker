@@ -8,8 +8,6 @@ Every entry in `osv-scanner.toml` is debt with a due date. When an `effectiveUnt
 
 | due | advisory | package | why it cannot be fixed |
 |---|---|---|---|
-| 2027-03-01 | `GHSA-wrw7-89jp-8q8g` | `glib` | glib VariantStrIter unsoundness, patched only at glib >= 0.20.0 |
-| 2027-08-01 | `RUSTSEC-2024-0370` | `proc-macro-error` | proc-macro-error 1.0.4 is unmaintained |
 | 2027-08-01 | `RUSTSEC-2026-0543` | `chrono` | chrono is unmaintained; every version is affected and no fixed version exists |
 | 2027-08-01 | `RUSTSEC-2026-0370` | `zvariant` | zvariant 5.12.0 is unmaintained |
 | 2027-08-01 | `RUSTSEC-2026-0371` | `zbus_names` | zbus_names 4.3.2 is unmaintained |
