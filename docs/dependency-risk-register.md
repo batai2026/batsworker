@@ -8,6 +8,8 @@ Every entry in `osv-scanner.toml` is debt with a due date. When an `effectiveUnt
 
 | due | advisory | package | why it cannot be fixed |
 |---|---|---|---|
+| 2027-06-01 | `GHSA-c6wh-w8c3-cv3g` | `glob` | glob 7.2.3 is pinned below the only fix, 14.0.6; every parent (archiver-utils ^1, rimraf ^3) caps glob ^7 so no legal upgrade exists |
+| 2027-06-01 | `GHSA-2756-j7rr-9464` | `unzipper` | unzipper 0.10.14 is pinned below the only fix, 0.12.4; exceljs 4.4.0 (npm latest) requires ^0.10.11 (<0.11.0), so no legal upgrade exists |
 | 2027-08-01 | `RUSTSEC-2026-0543` | `chrono` | chrono is unmaintained; every version is affected and no fixed version exists |
 | 2027-08-01 | `RUSTSEC-2026-0370` | `zvariant` | zvariant 5.12.0 is unmaintained |
 | 2027-08-01 | `RUSTSEC-2026-0371` | `zbus_names` | zbus_names 4.3.2 is unmaintained |

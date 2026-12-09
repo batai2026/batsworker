@@ -166,3 +166,40 @@ reason = "zvariant_derive 5.12.0 is unmaintained. Proc-macro sibling of zvariant
 # tree pins 4.0.7 through vite and vitest, so neither applies. A future
 # picomatch finding would be a new advisory with a new id and needs its own row
 # in check_suppressions.py, not this entry resurrected.
+
+# --- npm browser bundle (transitive) ---
+# Both entries added 2026-12-09 after RUSTSEC-2026-0649/0650 fix shipped (#124)
+# left exactly two findings in the lockfile. Both FIXED versions exist on the
+# registry but cannot legally enter this resolve graph: every parent pins an
+# older range. osv-scanner shows them as "can be fixed"; the acceptance is that
+# no legal upgrade exists, which the checker enforces as "alive" (pinned below
+# fixed).
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+# glob 7.2.3 (transitive via archiver-utils ^1 / rimraf ^3, the zip-archiver
+# chain). Advisory: absolute `ignore` pattern silently bypassed when root/cwd
+# path contains braces. Fixed only at glob 14.0.6, a major bump no parent in
+# this tree allows (archiver-utils pins ^1, rimraf ^3; both cap glob ^7).
+# Unreachable here: archiver CREATES zips from user-chosen directories -- no
+# untrusted root path, no absolute ignore patterns in app code; user-uploaded
+# zips go base64 to the Python sidecar (stageSkillUpload -> zipfile), never
+# through glob. Tracked as F-9e551e7d. Re-audit when a parent permits glob
+# >=14 or a backported minor fix appears.
+effectiveUntil = 2027-06-01
+reason = "glob 7.2.3 is pinned below the only fix, 14.0.6; every parent (archiver-utils ^1, rimraf ^3) caps glob ^7 so no legal upgrade exists. Unreachable: archiver only creates zips from trusted local dirs, and user-controlled zips go to the Python sidecar (zipfile), not glob."
+
+[[IgnoredVulns]]
+id = "GHSA-2756-j7rr-9464"
+# unzipper 0.10.14 (transitive via exceljs ^4.4.0).
+# Advisory: zip-slip arbitrary file write via sibling-prefix path validation
+# bypass (CVE-2026-59972, CVSS 8.1). Fixed at 0.12.4, but exceljs 4.4.0 (npm
+# latest) pins unzipper ^0.10.11 -- under caret-of-0.x that is >=0.10.11
+# <0.11.0, so 0.12.4 cannot enter. Unreachable here: exceljs is imported on
+# demand in RightRail.tsx only to EXPORT and preview xlsx -- unzipper
+# reads/writes exceljs's own in-memory xlsx container parts, never an
+# attacker-controlled archive; user zip uploads go base64 to the Python
+# sidecar (stageSkillUpload -> zipfile). Tracked as F-82406f86. Re-audit when
+# exceljs allows unzipper >=0.12 or drops it.
+effectiveUntil = 2027-06-01
+reason = "unzipper 0.10.14 is pinned below the only fix, 0.12.4; exceljs 4.4.0 (npm latest) requires ^0.10.11 (<0.11.0), so no legal upgrade exists. Unreachable: exceljs uses unzipper only on its own in-memory xlsx container, and user zip uploads go to the Python sidecar (zipfile), not unzipper."
