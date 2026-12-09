@@ -81,6 +81,13 @@ ADVISORIES: dict[str, dict] = {
     "rustsec-2026-0370": {"package": "zvariant", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2026-0371": {"package": "zbus_names", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2026-0372": {"package": "zvariant_derive", "ecosystem": "crates.io", "fixed_at": None},
+
+    # npm browser deps, 2026-12-09 (F-9e551e7d, F-82406f86): both fixed versions
+    # EXIST but cannot enter the resolve graph -- every parent pins an older
+    # major/minor range. The checker treats "pinned below fixed" as alive, which
+    # is what we want: the entry stays visible until a legal upgrade appears.
+    "ghsa-c6wh-w8c3-cv3g": {"package": "glob", "ecosystem": "npm", "fixed_at": "14.0.6"},
+    "ghsa-2756-j7rr-9464": {"package": "unzipper", "ecosystem": "npm", "fixed_at": "0.12.4"},
     # Ids deleted on 2026-11-18, kept here so that re-adding one by hand is
     # reported as DEAD instead of UNMAPPED -- the message points at the reason.
     # picomatch's row was added to this list on 2026-11-26: the advisory was
