@@ -238,9 +238,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"    {API}/repos/{args.repo}/releases/{want['id']} \\")
         print("    -d '{\"make_latest\":\"true\"}'")
         print()
-        print("prevention: when publishing the draft, keep 'Set as the latest")
-        print("release' checked. It is not part of the build, so no workflow run")
-        print("can set it retroactively.")
+        print("prevention: ensure-latest-release.yml backstops the checkbox --")
+        print("it PATCHes make_latest=true on release published, so the pointer")
+        print("is a workflow step, not a dialog the human must remember.")
         return 0 if args.dry_run else 1
 
     pointer = f"/releases/latest -> {want['tag_name']}"
