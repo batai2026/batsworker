@@ -1,0 +1,36 @@
+# Make the "Set as the latest release" checkbox a workflow step.
+#
+# WHY: the release workflow publishes a DRAFT and a human presses Publish in the
+# GitHub UI (.github/workflows/release.yml:8-9). That dialog has a "Set as the
+# latest release" checkbox, and on 2026-12-02 it was left unchecked for v1.0.7:
+# /releases/latest kept pointing at v1.0.5 while every installed client polled
+# latest.json and was told it was up to date. softprops/action-gh-release runs
+# hours before the human publishes, so nothing it carries can apply afterwards.
+#
+# This workflow closes that gap at the only moment it can be closed: the publish
+# itself. `release: types: [published]` fires when the human clicks Publish, and
+# PATCHing make_latest=true is idempotent -- it makes the release the latest
+# whether or not the checkbox was checked, and does nothing harmful when it was.
+#
+# runs-on is huge overkill for one PATCH, but a container-less linux runner is
+# the smallest thing Actions offers; gh is preinstalled so there is no install
+# step and no checkout (nothing here reads the repo).
+
+name: Ensure latest-release pointer
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  backstop-latest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Point /releases/latest at the just-published release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: gh api -X PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -f make_latest=true
