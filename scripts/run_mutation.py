@@ -852,6 +852,40 @@ DEPENDENCY_DECLARATION_ARMS = (
 )
 
 
+SUPPRESSION_OWNER_ARMS = (
+    Arm(
+        id="drop-owner-chrono",
+        kind=MUTANT,
+        description="chrono's ADVISORIES row loses its owner key",
+        pattern=(
+            '    "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None,\n'
+            '                          "owner": "batai2026 (on serde_with bump: is chrono_0_4 still optional?)"},'
+        ),
+        replacement='    "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None},',
+        why="the defect SWoT T1/ST1 named: a row with a due date and nobody accountable "
+            "(F-26ed8d28's sibling) -- test_every_live_entry_has_an_owner must red",
+    ),
+    Arm(
+        id="owner-render-always-dash",
+        kind=MUTANT,
+        description="render_markdown stops emitting the owner, always printing &mdash;",
+        pattern='        owner = report.owner if report.owner else "&mdash;"',
+        replacement='        owner = "&mdash;"',
+        why="the second anchor of the test: an owner present in ADVISORIES but dropped "
+            "from the rendered table must red on the cells[1] check",
+    ),
+    Arm(
+        id="owner-else-or-equivalent",
+        kind=CONTROL,
+        description="style-only rewrite of the same expression (if/else -> or)",
+        pattern='        owner = report.owner if report.owner else "&mdash;"',
+        replacement='        owner = report.owner or "&mdash;"',
+        why="byte-identical output, so neither the owner test nor the byte-level "
+            "register comparison may red on a semantically neutral edit",
+    ),
+)
+
+
 TARGETS: tuple[Target, ...] = (
     Target(
         id="version_floor_citations",
@@ -926,6 +960,17 @@ TARGETS: tuple[Target, ...] = (
         rationale=(
             "the 2026-12-02 silent upgrade failure: v1.0.7 published while "
             "/releases/latest still served v1.0.5, with nothing red anywhere"
+        ),
+    ),
+    Target(
+        id="suppression_owners",
+        path="scripts/check_suppressions.py",
+        tests=("tests/test_suppressions.py",),
+        arms=SUPPRESSION_OWNER_ARMS,
+        rationale=(
+            "SWoT T1/ST1: chrono/zvariant legacy debt had due dates but no owner; "
+            "test_every_live_entry_has_an_owner asserts both anchors (ADVISORIES and "
+            "the rendered table) -- these arms keep that guard shipping"
         ),
     ),
 )
