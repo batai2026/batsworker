@@ -153,7 +153,10 @@ to `andrewyng/openworker`):
 - Follow-ups: desktop OpenShell checks landed (Tauri
   `openshell_version` / `docker_host_networking` + Settings ▸ Security card,
   desktop-only); real CLI flags landed (create/exec/delete lifecycle +
-  `sandbox_openshell_policy`) — verify on a host with OpenShell installed.
+  `sandbox_openshell_policy`) — **verified against the real CLI 2026-12-12**
+  (kit v0.1.12: package integrity + argv match; live create/exec/delete cycle
+  needs a Win11 24H2+ or Linux host — Windows-locally the MXC driver has no
+  Win10 support, see `egress-and-openshell.md`).
 
 ## Verification
 
@@ -216,9 +219,12 @@ The last automation gap of the eval loop is closed:
 **Remaining gaps before 1.0**: the real-model matrix baseline is committed
 (`evals/ci-case/real-baseline.json`, deepseek:deepseek-v4.1, run 42419210644);
 OpenShell runs on the real NVIDIA CLI (create/exec/delete lifecycle +
-`sandbox_openshell_policy`) — both still want verification on hosts with the
-real tooling; the frontend's zustand migration has landed three slices — only
-the UI-prefs slice remains planned (see `gui-state-zustand.md`).
+`sandbox_openshell_policy`) — wiring verified against the real CLI **2026-12-12**
+(kit v0.1.12: package integrity + argv match); what's still open is one live
+`create → exec → delete` cycle, which needs a **Win11 24H2+ or Linux** host (this
+dev machine is Win10 22H2; MXC driver has no Win10 support). The frontend's
+zustand migration has landed three slices — only the UI-prefs slice remains
+planned (see `gui-state-zustand.md`).
 
 ## Follow-ups (P2)
 
