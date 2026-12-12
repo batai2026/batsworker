@@ -137,6 +137,62 @@ class TestExportCommandFromHeader:
         assert argv[:3] == ["uv", "export", "--frozen"]
 
 
+# ---------------------------------------------------------------------------
+# The committed lock's *form*, which the hash-set comparison cannot see
+#
+# 2026-12-07: regenerating both locks for a seven-package bump rewrote every line.
+# `uv export` drops the hand-maintained banner between its own header and the first
+# requirement, writes LF where the index stores CRLF, and records the absolute path of
+# whatever `-o` target it was given. check_lock_consistency.py stayed green through all
+# three, because it compares normalised hash sets -- so a 36-line version bump landed as
+# a 7,337-line diff and the normative header pointed at a scratch directory.
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BANNER_LINE = "# Hashes are intentional: pin the exact wheels CI installs. To regenerate, drop"
+
+
+def _locks():
+    return sorted(REPO_ROOT.glob("requirements-*.lock"))
+
+
+def test_the_hashes_banner_survives_a_regeneration():
+    """uv does not emit this banner; a regeneration that drops it breaks the convention."""
+    for lock in _locks():
+        text = lock.read_text(encoding="utf-8")
+        assert BANNER_LINE in text, f"{lock.name}: the hashes banner is gone"
+        assert "check_lock_hashes.py (CI) fails" in text, (
+            f"{lock.name}: the pointer to the guard is gone"
+        )
+
+
+def test_locks_keep_the_line_ending_the_index_stores():
+    """Both locks are stored `i/crlf`; an LF rewrite hides the real change in the diff."""
+    for lock in _locks():
+        raw = lock.read_bytes()
+        crlf = raw.count(b"\r\n")
+        bare_lf = raw.count(b"\n") - crlf
+        assert crlf > 0, f"{lock.name}: no CRLF at all -- rewritten as LF"
+        assert bare_lf == 0, f"{lock.name}: {bare_lf} bare LF line(s) mixed in"
+
+
+def test_the_recorded_export_command_is_repo_relative():
+    """The header is normative -- check_lock_consistency.py re-runs it.
+
+    uv records the `-o` target verbatim, so exporting to a temp file bakes an absolute
+    machine path into a file that other people's CI then tries to honour.
+    """
+    for lock in _locks():
+        argv = clc.export_command_from_header(lock)
+        assert argv is not None, f"{lock.name}: no export command in the header"
+        assert "-o" in argv, f"{lock.name}: header records no -o target"
+        target = argv[argv.index("-o") + 1]
+        assert target == lock.name, (
+            f"{lock.name}: header records -o {target!r}, which is not the repo-relative "
+            f"lock name -- an absolute path here is a machine-specific header"
+        )
+
+
 class _PathLikeHeader:
     """Minimal stand-in to keep export_command_from_header testable."""
 

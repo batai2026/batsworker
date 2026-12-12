@@ -108,22 +108,11 @@
 
 # --- not compiled into any released artefact ---
 
-[[IgnoredVulns]]
-id = "GHSA-wrw7-89jp-8q8g"
-# RUSTSEC-2024-0429. Kept: there is no version of this to upgrade to.
-# glib 0.18.5 is what gtk 0.18.2 requires (^0.18); the advisory is patched at
-# >= 0.20.0. gtk 0.19.0 already wants glib ^0.22, but tauri 2.12.5 — and even
-# the newest published tauri, 2.12.6 — still declares gtk ^0.18, so the gtk-rs
-# move has to happen upstream first. Reached only through Tauri's GTK layer, and
-# release.yml ships macOS + Windows only, so it is in no released binary.
-# The unsoundness is VariantStrIter; nothing in this codebase constructs one.
-effectiveUntil = 2027-03-01
-reason = "glib VariantStrIter unsoundness, patched only at glib >= 0.20.0. gtk 0.18.2 pins glib ^0.18 and tauri still requires gtk ^0.18 (checked tauri 2.12.6, the newest published release), so no legal upgrade exists from here — the fix is gtk-rs releasing a tauri-consumable gtk 0.19+. Linux GTK layer only; release.yml builds macOS arm64/x64 and Windows, so it is not in any shipped artefact, and this codebase never constructs a VariantStrIter."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0370"
-effectiveUntil = 2027-08-01
-reason = "proc-macro-error 1.0.4 is unmaintained. Build-time only and not built for Windows: its only edges are glib-macros 0.18.5 and gtk3-macros 0.18.2, both behind Tauri's Linux GTK layer, and neither is in the windows fingerprint set. No fixed version exists; removal requires gtk-rs to drop it."
+# GHSA-wrw7-89jp-8q8g (glib) and RUSTSEC-2024-0370 (proc-macro-error) were removed
+# 2026-12-08 along with the tauri 2.13 upgrade, which is exactly the upstream
+# "gtk-rs move" their reasons were waiting for: tauri 2.13 pulls glib 0.22.x so
+# the advisory (patched >= 0.20.0) no longer applies, and glib-macros 0.22 /
+# gtk3-macros 0.19 no longer use proc-macro-error at all.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
@@ -177,3 +166,40 @@ reason = "zvariant_derive 5.12.0 is unmaintained. Proc-macro sibling of zvariant
 # tree pins 4.0.7 through vite and vitest, so neither applies. A future
 # picomatch finding would be a new advisory with a new id and needs its own row
 # in check_suppressions.py, not this entry resurrected.
+
+# --- npm browser bundle (transitive) ---
+# Both entries added 2026-12-09 after RUSTSEC-2026-0649/0650 fix shipped (#124)
+# left exactly two findings in the lockfile. Both FIXED versions exist on the
+# registry but cannot legally enter this resolve graph: every parent pins an
+# older range. osv-scanner shows them as "can be fixed"; the acceptance is that
+# no legal upgrade exists, which the checker enforces as "alive" (pinned below
+# fixed).
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+# glob 7.2.3 (transitive via archiver-utils ^1 / rimraf ^3, the zip-archiver
+# chain). Advisory: absolute `ignore` pattern silently bypassed when root/cwd
+# path contains braces. Fixed only at glob 14.0.6, a major bump no parent in
+# this tree allows (archiver-utils pins ^1, rimraf ^3; both cap glob ^7).
+# Unreachable here: archiver CREATES zips from user-chosen directories -- no
+# untrusted root path, no absolute ignore patterns in app code; user-uploaded
+# zips go base64 to the Python sidecar (stageSkillUpload -> zipfile), never
+# through glob. Tracked as F-9e551e7d. Re-audit when a parent permits glob
+# >=14 or a backported minor fix appears.
+effectiveUntil = 2027-06-01
+reason = "glob 7.2.3 is pinned below the only fix, 14.0.6; every parent (archiver-utils ^1, rimraf ^3) caps glob ^7 so no legal upgrade exists. Unreachable: archiver only creates zips from trusted local dirs, and user-controlled zips go to the Python sidecar (zipfile), not glob."
+
+[[IgnoredVulns]]
+id = "GHSA-2756-j7rr-9464"
+# unzipper 0.10.14 (transitive via exceljs ^4.4.0).
+# Advisory: zip-slip arbitrary file write via sibling-prefix path validation
+# bypass (CVE-2026-59972, CVSS 8.1). Fixed at 0.12.4, but exceljs 4.4.0 (npm
+# latest) pins unzipper ^0.10.11 -- under caret-of-0.x that is >=0.10.11
+# <0.11.0, so 0.12.4 cannot enter. Unreachable here: exceljs is imported on
+# demand in RightRail.tsx only to EXPORT and preview xlsx -- unzipper
+# reads/writes exceljs's own in-memory xlsx container parts, never an
+# attacker-controlled archive; user zip uploads go base64 to the Python
+# sidecar (stageSkillUpload -> zipfile). Tracked as F-82406f86. Re-audit when
+# exceljs allows unzipper >=0.12 or drops it.
+effectiveUntil = 2027-06-01
+reason = "unzipper 0.10.14 is pinned below the only fix, 0.12.4; exceljs 4.4.0 (npm latest) requires ^0.10.11 (<0.11.0), so no legal upgrade exists. Unreachable: exceljs uses unzipper only on its own in-memory xlsx container, and user zip uploads go to the Python sidecar (zipfile), not unzipper."

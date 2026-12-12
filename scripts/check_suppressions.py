@@ -76,18 +76,13 @@ except ModuleNotFoundError:  # pragma: no cover - the 3.10 floor
 # UNMAPPED report names the id so the fix is obvious. Keys are lowercase so a
 # case change in an id cannot silently unmapped an entry.
 ADVISORIES: dict[str, dict] = {
-    # glib VariantStrIter unsoundness. gtk 0.18.2 pins glib ^0.18; patched >= 0.20.0.
     # `owner` is the person/role accountable for the row on its `effectiveUntil`
     # -- the decision-maker for "upgrade now, re-argue, or drop". It cannot live
     # in osv-scanner.toml: the scanner's loader rejects unknown keys on
     # [[IgnoredVulns]] (verified on 2.7.1), so accountabilities live here, are
     # reviewed in a diff, and render into the register's table. The parenthetical
     # is the concrete upstream signal to watch at decision time (SWoT ST1).
-    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0",
-                            "owner": "batai2026 (on tauri bump: does gtk move to ^0.19 so glib ^0.20 is legal?)"},
-    # The five below have no published fix -- every version is affected.
-    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None,
-                          "owner": "batai2026 (on tauri bump: does gtk-rs drop glib-macros?)"},
+    # The four below have no published fix -- every version is affected.
     "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None,
                           "owner": "batai2026 (on serde_with bump: is chrono_0_4 still optional?)"},
     "rustsec-2026-0370": {"package": "zvariant", "ecosystem": "crates.io", "fixed_at": None,
@@ -96,6 +91,15 @@ ADVISORIES: dict[str, dict] = {
                           "owner": "batai2026 (on zbus bump: still pulls zbus_names 4.x?)"},
     "rustsec-2026-0372": {"package": "zvariant_derive", "ecosystem": "crates.io", "fixed_at": None,
                           "owner": "batai2026 (on zbus bump: proc-macro sibling gone?)"},
+
+    # npm browser deps, 2026-12-09 (F-9e551e7d, F-82406f86): both fixed versions
+    # EXIST but cannot enter the resolve graph -- every parent pins an older
+    # major/minor range. The checker treats "pinned below fixed" as alive, which
+    # is what we want: the entry stays visible until a legal upgrade appears.
+    "ghsa-c6wh-w8c3-cv3g": {"package": "glob", "ecosystem": "npm", "fixed_at": "14.0.6",
+                            "owner": "batai2026 (on archiver-utils bump: does rimraf ^3 / archiver ^1 move off glob ^7?)"},
+    "ghsa-2756-j7rr-9464": {"package": "unzipper", "ecosystem": "npm", "fixed_at": "0.12.4",
+                            "owner": "batai2026 (on exceljs bump: does 4.4.0's ^0.10.11 loosen to ^0.12?)"},
     # Ids deleted on 2026-11-18, kept here so that re-adding one by hand is
     # reported as DEAD instead of UNMAPPED -- the message points at the reason.
     # picomatch's row was added to this list on 2026-11-26: the advisory was
@@ -119,6 +123,12 @@ ADVISORIES: dict[str, dict] = {
     "rustsec-2026-0369": {"package": "zip", "ecosystem": "crates.io", "fixed_at": "9.0.0"},
     "rustsec-2026-0194": {"package": "quick-xml", "ecosystem": "crates.io", "fixed_at": "0.41.0"},
     "rustsec-2026-0195": {"package": "quick-xml", "ecosystem": "crates.io", "fixed_at": "0.41.0"},
+    # Deleted 2026-12-08 with the tauri 2.13 upgrade: glib moved to 0.22.x (past
+    # fixed_at 0.20.0) and proc-macro-error's only parents (glib-macros 0.18.5,
+    # gtk3-macros 0.18.2) no longer exist in the graph. Kept so a hand re-add is
+    # DEAD, not UNMAPPED.
+    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0"},
+    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0075": {"package": "unic-char-range", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0080": {"package": "unic-common", "ecosystem": "crates.io", "fixed_at": None},
     "rustsec-2025-0081": {"package": "unic-char-property", "ecosystem": "crates.io", "fixed_at": None},

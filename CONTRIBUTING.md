@@ -293,7 +293,9 @@ Maintainers bump the version in lockstep across every file that carries it:
 Then move `## [Unreleased]` in `CHANGELOG.md` into a dated section, tag
 `v<version>`, and let `.github/workflows/release.yml` build installers into a
 **draft** release for review. `release.yml` publishes nothing automatically — a
-human publishes the draft.
+human publishes the draft (the `published` event then points `/releases/latest`
+at it via ensure-latest-release.yml, so the "Set as the latest release" box
+cannot be forgotten).
 
 Installers are signed only when the signing secrets exist. Do not describe a
 build as signed unless it came from a workflow run that had them; see

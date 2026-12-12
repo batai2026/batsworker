@@ -8,8 +8,8 @@ Every entry in `osv-scanner.toml` is debt with a due date. When an `effectiveUnt
 
 | due | owner | advisory | package | why it cannot be fixed |
 |---|---|---|---|---|
-| 2027-03-01 | batai2026 (on tauri bump: does gtk move to ^0.19 so glib ^0.20 is legal?) | `GHSA-wrw7-89jp-8q8g` | `glib` | glib VariantStrIter unsoundness, patched only at glib >= 0.20.0 |
-| 2027-08-01 | batai2026 (on tauri bump: does gtk-rs drop glib-macros?) | `RUSTSEC-2024-0370` | `proc-macro-error` | proc-macro-error 1.0.4 is unmaintained |
+| 2027-06-01 | batai2026 (on archiver-utils bump: does rimraf ^3 / archiver ^1 move off glob ^7?) | `GHSA-c6wh-w8c3-cv3g` | `glob` | glob 7.2.3 is pinned below the only fix, 14.0.6; every parent (archiver-utils ^1, rimraf ^3) caps glob ^7 so no legal upgrade exists |
+| 2027-06-01 | batai2026 (on exceljs bump: does 4.4.0's ^0.10.11 loosen to ^0.12?) | `GHSA-2756-j7rr-9464` | `unzipper` | unzipper 0.10.14 is pinned below the only fix, 0.12.4; exceljs 4.4.0 (npm latest) requires ^0.10.11 (<0.11.0), so no legal upgrade exists |
 | 2027-08-01 | batai2026 (on serde_with bump: is chrono_0_4 still optional?) | `RUSTSEC-2026-0543` | `chrono` | chrono is unmaintained; every version is affected and no fixed version exists |
 | 2027-08-01 | batai2026 (on zbus bump: does the D-Bus layer still pull zvariant?) | `RUSTSEC-2026-0370` | `zvariant` | zvariant 5.12.0 is unmaintained |
 | 2027-08-01 | batai2026 (on zbus bump: still pulls zbus_names 4.x?) | `RUSTSEC-2026-0371` | `zbus_names` | zbus_names 4.3.2 is unmaintained |
