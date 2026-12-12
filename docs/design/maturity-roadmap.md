@@ -144,7 +144,8 @@ Aligned with the upstream v0.3.1 release notes (OpenShell + egress policy):
 - **Egress policy UI**: Settings ▸ Security card (list/add/remove approved domains)
   + OpenShell backend status line (`getOpenShellStatus`).
 - **Container image**: `Dockerfile` + `.github/workflows/docker.yml` publish
-  `ghcr.io/andrewyng/openworker:<tag>` + `latest` on tags.
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest` on tags (the repository's
+  own GHCR image — for this repo that is `ghcr.io/batai2026/batsworker`).
 - **e2e**: `security-tab.spec.ts` covers the egress card (add/list/remove) with
   mutable fixture routes for `/v1/egress/policy`.
 - Follow-ups: desktop OpenShell checks landed (Tauri

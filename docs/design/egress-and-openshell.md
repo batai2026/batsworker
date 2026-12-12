@@ -97,7 +97,9 @@ the browser GUI is unchanged; host networking is only needed when the sandbox ru
 - `Dockerfile` (multi-stage: installs the package + `aisuite` in `python:3.12-slim`,
   runs `openworker-server --cwd /workspace`).
 - `.github/workflows/docker.yml` builds and pushes
-  `ghcr.io/andrewyng/openworker:<tag>` + `latest` on `v*` tags.
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest` on `v*` tags (the
+  repository's own GHCR image — for this repo that is
+  `ghcr.io/batai2026/batsworker`).
 
 ## Verification
 

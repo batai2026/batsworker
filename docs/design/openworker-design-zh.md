@@ -1530,7 +1530,8 @@ OpenShell CLI 是按站点部署的，并且各不相同。
 - `Dockerfile`（多阶段：在 `python:3.12-slim` 中安装包 + `aisuite`，
   运行 `openworker-server --cwd /workspace`）。
 - `.github/workflows/docker.yml` 在 `v*` tag 上构建并推送
-  `ghcr.io/andrewyng/openworker:<tag>` + `latest`。
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest`（仓库自己的 GHCR 镜像 —
+  对本仓库即 `ghcr.io/batai2026/batsworker`）。
 
 ### 15.4 桌面端主机检查（Tauri）
 
@@ -2189,7 +2190,9 @@ App.tsx 从 **2,414 → 1,423 行**（行为完全相同的状态迁移）；`ts
 - **OpenShell executor 脚手架**（`coworker/tools/openshell.py`）：可配置的 CLI 前缀（`sandbox_openshell_prefix`，默认 `openshell exec --`）、带缓存的可用性探测、逐命令的 v2 回退到 LocalExecutor 并带 `sandboxed: false` + `fallback_reason`。当 `sandbox_backend == "openshell"` 时 `agent.py` 选择它。
 - 测试：`tests/test_egress.py`（策略/工具/能力/API/权限引擎）、`tests/test_openshell.py`（前缀解析、回退、假 CLI 成功、状态 API）。
 - **出网策略 UI**：Settings ▸ Security 卡片（列出/添加/移除已批准域名）+ OpenShell 后端状态行（`getOpenShellStatus`）。
-- **容器镜像**：`Dockerfile` + `.github/workflows/docker.yml` 在 tag 上发布 `ghcr.io/andrewyng/openworker:<tag>` + `latest`。
+- **容器镜像**：`Dockerfile` + `.github/workflows/docker.yml` 在 tag 上发布
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest`（仓库自己的 GHCR 镜像 —
+  对本仓库即 `ghcr.io/batai2026/batsworker`）。
 - **e2e**：`security-tab.spec.ts` 覆盖出网卡片（添加/列表/移除），为 `/v1/egress/policy` 提供可变 fixture 路由。
 - 后续：~~把真实 OpenShell CLI 参数写入 `sandbox_openshell_prefix`~~ —— 已完成（真实 `sandbox create/exec/delete` 生命周期 + 内嵌基线 policy + `{sandbox}` 占位符）；桌面主机检查已落地（`openshell_version` + `docker_host_networking` 命令与 Settings ▸ Security 卡片）。
 
