@@ -117,7 +117,9 @@ covered by `tests/test_security_workflow.py`.
 
 ## Detail: v0.3.1 gap closure (P0 executed)
 
-Aligned with the upstream v0.3.1 release notes (OpenShell + egress policy):
+Aligned with the v0.3.1 feature set (OpenShell + egress policy; matching the
+upstream release notes as a feature list — nothing here is built from or pinned
+to `andrewyng/openworker`):
 
 - **Egress policy server** (`coworker/egress.py`): persistent domain allowlist
   (`<state-dir>/egress-policy.json`), exact/subdomain matching, thread-safe.

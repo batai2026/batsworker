@@ -77,13 +77,25 @@ except ModuleNotFoundError:  # pragma: no cover - the 3.10 floor
 # case change in an id cannot silently unmapped an entry.
 ADVISORIES: dict[str, dict] = {
     # glib VariantStrIter unsoundness. gtk 0.18.2 pins glib ^0.18; patched >= 0.20.0.
-    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0"},
+    # `owner` is the person/role accountable for the row on its `effectiveUntil`
+    # -- the decision-maker for "upgrade now, re-argue, or drop". It cannot live
+    # in osv-scanner.toml: the scanner's loader rejects unknown keys on
+    # [[IgnoredVulns]] (verified on 2.7.1), so accountabilities live here, are
+    # reviewed in a diff, and render into the register's table. The parenthetical
+    # is the concrete upstream signal to watch at decision time (SWoT ST1).
+    "ghsa-wrw7-89jp-8q8g": {"package": "glib", "ecosystem": "crates.io", "fixed_at": "0.20.0",
+                            "owner": "batai2026 (on tauri bump: does gtk move to ^0.19 so glib ^0.20 is legal?)"},
     # The five below have no published fix -- every version is affected.
-    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None},
-    "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None},
-    "rustsec-2026-0370": {"package": "zvariant", "ecosystem": "crates.io", "fixed_at": None},
-    "rustsec-2026-0371": {"package": "zbus_names", "ecosystem": "crates.io", "fixed_at": None},
-    "rustsec-2026-0372": {"package": "zvariant_derive", "ecosystem": "crates.io", "fixed_at": None},
+    "rustsec-2024-0370": {"package": "proc-macro-error", "ecosystem": "crates.io", "fixed_at": None,
+                          "owner": "batai2026 (on tauri bump: does gtk-rs drop glib-macros?)"},
+    "rustsec-2026-0543": {"package": "chrono", "ecosystem": "crates.io", "fixed_at": None,
+                          "owner": "batai2026 (on serde_with bump: is chrono_0_4 still optional?)"},
+    "rustsec-2026-0370": {"package": "zvariant", "ecosystem": "crates.io", "fixed_at": None,
+                          "owner": "batai2026 (on zbus bump: does the D-Bus layer still pull zvariant?)"},
+    "rustsec-2026-0371": {"package": "zbus_names", "ecosystem": "crates.io", "fixed_at": None,
+                          "owner": "batai2026 (on zbus bump: still pulls zbus_names 4.x?)"},
+    "rustsec-2026-0372": {"package": "zvariant_derive", "ecosystem": "crates.io", "fixed_at": None,
+                          "owner": "batai2026 (on zbus bump: proc-macro sibling gone?)"},
     # Ids deleted on 2026-11-18, kept here so that re-adding one by hand is
     # reported as DEAD instead of UNMAPPED -- the message points at the reason.
     # picomatch's row was added to this list on 2026-11-26: the advisory was
@@ -263,6 +275,7 @@ class EntryReport:
     days_left: int | None = None
     near_expiry: bool = False
     why_not_fixed: str = ""
+    owner: str = ""
 
 
 def parse_entries(config_text: str) -> list[dict]:
@@ -330,7 +343,8 @@ def audit(entries: list[dict], pins_by_eco: dict[str, list[Pinned]],
                 "security issue), so there is nothing left to accept -- delete "
                 "the entry from osv-scanner.toml",
                 package=package, pins=pins, effective_until=until,
-                days_left=days, near_expiry=near, why_not_fixed=why))
+                days_left=days, near_expiry=near, why_not_fixed=why,
+                owner=meta.get("owner", "")))
             continue
 
         if not pins:
@@ -348,7 +362,8 @@ def audit(entries: list[dict], pins_by_eco: dict[str, list[Pinned]],
                 vid, "alive",
                 f"{package} present at {where}; no fixed version is published",
                 package=package, pins=pins, effective_until=until,
-                days_left=days, near_expiry=near, why_not_fixed=why))
+                days_left=days, near_expiry=near, why_not_fixed=why,
+                owner=meta.get("owner", "")))
             continue
 
         boundary = Version.parse(fixed)
@@ -368,7 +383,8 @@ def audit(entries: list[dict], pins_by_eco: dict[str, list[Pinned]],
                 vid, "alive",
                 f"{package} present at {where}; fixed only at {fixed}",
                 package=package, pins=unpatched, effective_until=until,
-                days_left=days, near_expiry=near, why_not_fixed=why))
+                days_left=days, near_expiry=near, why_not_fixed=why,
+                owner=meta.get("owner", "")))
     return reports
 
 
@@ -423,7 +439,8 @@ def render(reports: list[EntryReport], fail_window: int | None = None) -> str:
                 when = f"  expires {report.effective_until} ({report.days_left}d)"
                 if report.near_expiry:
                     when += "  <- review now"
-            lines.append(f"  {report.id:<24} {report.package}{when}")
+            lines.append(f"  {report.id:<24} {report.package}{when}"
+                         + (f"  owner: {report.owner}" if report.owner else ""))
         lines.append("")
 
     # A date that is close to lapsing is a warning, not a failure, unless
@@ -489,13 +506,14 @@ def render_markdown(reports: list[EntryReport], today: dt.date) -> str:
         "next one can be seen coming. Run `python scripts/check_suppressions.py` for "
         "the live countdown; this file records only what does not change daily.",
         "",
-        "| due | advisory | package | why it cannot be fixed |",
-        "|---|---|---|---|",
+        "| due | owner | advisory | package | why it cannot be fixed |",
+        "|---|---|---|---|---|",
     ]
     for report in alive:
         due = report.effective_until if report.effective_until else "no date"
+        owner = report.owner if report.owner else "&mdash;"
         lines.append(
-            f"| {due} | `{report.id}` | `{report.package}` | {report.why_not_fixed} |"
+            f"| {due} | {owner} | `{report.id}` | `{report.package}` | {report.why_not_fixed} |"
         )
     lines += [
         "",
@@ -599,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
             {"entries": [
                 {"id": r.id, "status": r.status, "package": r.package,
                  "detail": r.detail, "effectiveUntil": r.effective_until,
-                 "daysLeft": r.days_left}
+                 "daysLeft": r.days_left, "owner": r.owner}
                 for r in reports], "today": today.isoformat()}, indent=2))
     else:
         sys.stdout.write(render(reports, fail_window=args.check_expiry))
