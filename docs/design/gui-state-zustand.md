@@ -1,9 +1,11 @@
-# GUI state: zustand migration plan (three slices landed)
+# GUI state: zustand migration plan (four slices landed)
 
-Status: `sessionStore`, `activeSessionStore` and `runStore` landed; only the UI-prefs
-slice remains a plan, not scheduled. Trigger for further work: `App.tsx` is still
-~1420 lines with 40+ `useState` calls even after 15 `use*` hooks were extracted — the
-roadmap's condition "only if the extracted hooks still leave App.tsx too large" is met.
+Status: `sessionStore`, `activeSessionStore`, `runStore` and `uiPrefsStore` landed;
+the migration plan's store work is complete. The original trigger — `App.tsx` still
+~1420 lines with 40+ `useState` calls even after 15 `use*` hooks were extracted — is
+partially addressed: four shared-state groups now live in stores; the remaining
+`useState` calls are the local-only group (third slice's plan) which stay put by
+design.
 
 ## Why a store at all
 
@@ -39,7 +41,7 @@ trigger re-renders.
 | `sessionStore` | `sessions`, `projects`, `setSessions`, `setProjects`, `refreshSessions` | **landed** |
 | `activeSessionStore` | `sessionId`, `workspace`, `branch`, `agent`, `model` (+ switch action) | **landed** — hook deps and `App.tsx` props unchanged |
 | `runStore` | `running`, `compacting`, `streaming`, `reasoningStream`, `items`, `todo`, `usage` | **landed** — streaming ref mirrors live in `useSessionStream`; `App.tsx` subscribes once |
-| UI prefs | `surfaces`, `mode`, `contextBar`, `following`, `searchOpen` | lowest value; only if a non-React consumer appears |
+| `uiPrefsStore` | `surfaces`, `mode`, `contextBar`, `following`, `searchOpen` | **landed** — `App.tsx` subscribes once; `setMode`/`setContextBar` still pass down as props (second pass keeps them) |
 | Local-only | `tempWorkspace`, `draftFolderPicked`, `commandTrust`, `showGate`, `gateCreate`, `modelReady`, `browserRefreshKey`, `connectNonce` | keep `useState` |
 
 ## Pilot: what changed
@@ -85,6 +87,21 @@ without touching that hook's tests.
 - Tests: `src/stores/runStore.test.ts` (defaults / updaters / field isolation) and
   `src/hooks/useSessionStream.test.ts` (mirror and store stay in sync on append/clear),
   both resetting the singleton store in `beforeEach`.
+
+## uiPrefsStore slice: what changed
+
+- `src/stores/uiPrefsStore.ts`: `surfaces` / `mode` / `contextBar` / `following` /
+  `searchOpen` with `Dispatch`-shaped setters. Defaults match the old `useState`
+  initialisers (`mode: "interactive"`, `surfaces` with cowork on).
+- `src/App.tsx`: five `useState` calls became one store subscription (`useUiPrefsStore`).
+  `setMode` / `setContextBar` still flow into `useSessionConnect`, `useGateResponders`
+  and `SettingsView` as props — the second pass (reading the store inside those hooks)
+  is intentionally deferred, keeping this slice revertible exactly like
+  `activeSessionStore`'s.
+- Non-React consumers get the same win as the other slices:
+  `useUiPrefsStore.getState().mode` is readable outside components.
+- Tests: `src/stores/uiPrefsStore.test.ts` (defaults / plain+updater setters / field
+  isolation) with the `beforeEach` reset.
 
 ## Risks and mitigations
 
