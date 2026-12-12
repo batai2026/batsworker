@@ -146,6 +146,12 @@ testpaths = ["tests"]
 # console script (CI) does not put the root on sys.path the way `python -m pytest` does.
 pythonpath = ["."]
 asyncio_mode = "auto"
+# pytest-asyncio >= 1.x warns if this is unset: it would fall back to the async
+# fixture's own scope, and a future plugin default may change that silently.
+# `fake_slack` (tests/conftest.py) needs a per-test loop -- verified by reverse
+# test: `-o asyncio_default_fixture_loop_scope=module` turns 8 fake_slack tests
+# red (state leaks across the shared loop). Guarded by tests/test_pytest_asyncio_config.py.
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 # `pytest --cov` picks this up, so CI and a local run measure the same thing.
