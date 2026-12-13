@@ -5,6 +5,12 @@
 > `coworker/tools/openshell.py`, `coworker/permissions.py`,
 > `coworker/server/app.py`, `scripts/security_drill.py`, tests in
 > `tests/test_egress.py` / `tests/test_openshell.py`.
+>
+> 真机验证状态（2026-12-12）：发行包本身已验证可用（v0.1.12，四 exe 签名/hash/
+> 可启动通过），接线 argv 与真实 CLI 逐项匹配；但仓库建成以来的"真正跑一轮
+> `sandbox create/exec/delete`"需要一台 **Windows 11 24H2+ 或 Linux** 主机——Windows
+> 版本地 gateway 的 compute driver（MXC ProcessContainer）官方只支持 Win11 24H2+
+> 特定 build，本机 Win10 22H2 结构性不支持。见下方「2026-12-12 真机验证记录」。
 
 ## Egress policy server
 
@@ -97,7 +103,9 @@ the browser GUI is unchanged; host networking is only needed when the sandbox ru
 - `Dockerfile` (multi-stage: installs the package + `aisuite` in `python:3.12-slim`,
   runs `openworker-server --cwd /workspace`).
 - `.github/workflows/docker.yml` builds and pushes
-  `ghcr.io/andrewyng/openworker:<tag>` + `latest` on `v*` tags.
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest` on `v*` tags (the
+  repository's own GHCR image — for this repo that is
+  `ghcr.io/batai2026/batsworker`).
 
 ## Verification
 
@@ -115,7 +123,52 @@ the browser GUI is unchanged; host networking is only needed when the sandbox ru
 - ~~Fill `sandbox_openshell_prefix` with the site's real CLI flags~~ — done: the
   default prefix is the real NVIDIA OpenShell CLI (`sandbox create/exec/delete`
   lifecycle), isolation via `sandbox_openshell_policy` (embedded baseline when
-  unset). Remaining: verify on a host with OpenShell installed.
+  unset).
+- ~~Verify on a host with OpenShell installed~~ — **partial, 2026-12-12**: the
+  delivery kit (`D:\OpenShell`, v0.1.12) is verified usable (all four exes run,
+  signed, hashes match the manifest); the actuator argv matches the real CLI's
+  flags exactly. The last mile — a live `create → ready → exec → delete` cycle —
+  is blocked on **host OS**: the Windows local gateway's MXC compute driver only
+  supports Win11 24H2+ / Server 2025+ builds (per MXC
+  `docs/backends/process-container/os-version-support.md`), and this dev machine
+  is Win10 22H2. Needs a Win11 24H2+ or Linux host.
 - Verify `ghcr.io` push on a real tag release.
 - Desktop host checks landed (`openshell_version` + `docker_host_networking`, GUI card);
   still to verify on a machine with Docker Desktop and OpenShell installed.
+
+## 2026-12-12 real-CLI verification record
+
+What was verified against the real `openshell.exe` v0.1.12 kit at `D:\OpenShell`:
+
+1. **Package integrity** — `scripts/Test-OpenShellPackage.ps1` (from the kit)
+   verified all 4 executables (`openshell`, `openshell-gateway`,
+   `openshell-supervisor`, `openshell-windows-sandbox`, each 0.1.12):
+
+   - SHA256 of every file in the kit matches the bundled manifest
+     (source commit `10526e590f11969c2cf5a3662680a0d70273ec7d`);
+   - Authenticode signatures present;
+   - each x64 exe actually launches.
+   Result: **pass**.
+
+2. **CLI argv compatibility** — the actuator's three argv shapes were compared
+   flag-by-flag against the real CLI help:
+
+   | Actuator | Real CLI (v0.1.12) | Verdict |
+   |---|---|---|
+   | `sandbox create --name <n> --from <img> --upload <ws>:/workspace --policy <yaml> --detach` | `--name/--from/--upload/--policy/--detach` all present (`create --help`) | ✅ matches |
+   | `sandbox exec -n <n> --workdir /workspace -- <cmd>` | `-n/--name`, `--workdir`, `--`, `--no-tty` (`exec --help`) | ✅ matches |
+   | `sandbox delete <name>` | positional name | ✅ matches |
+
+   The CLI-facing contract of `OpenShellExecutor` holds against the real tool.
+
+3. **Host prerequisites** — `openshell doctor check` fails on this machine:
+   `failed to execute docker info: program not found`. The local Windows gateway
+   needs the **MXC** compute driver (wxc-exec.exe, v1.2.0), which is supported on
+   Win11 24H2+ only; the W10 22H2 here is **not a supported host**. A local
+   end-to-end run is therefore impossible on this machine (download of MXC
+   halted at ~13% — pointless: `wxc-exec` capability probe would fail the OS
+   check regardless).
+
+**Conclusion**: wiring is real-CLI-verified short of a live sandbox cycle; the
+remaining step needs hardware (Win11 24H2+ or Linux) or a remote gateway, not
+code changes.

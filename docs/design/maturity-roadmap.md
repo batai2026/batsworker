@@ -117,7 +117,9 @@ covered by `tests/test_security_workflow.py`.
 
 ## Detail: v0.3.1 gap closure (P0 executed)
 
-Aligned with the upstream v0.3.1 release notes (OpenShell + egress policy):
+Aligned with the v0.3.1 feature set (OpenShell + egress policy; matching the
+upstream release notes as a feature list — nothing here is built from or pinned
+to `andrewyng/openworker`):
 
 - **Egress policy server** (`coworker/egress.py`): persistent domain allowlist
   (`<state-dir>/egress-policy.json`), exact/subdomain matching, thread-safe.
@@ -144,13 +146,17 @@ Aligned with the upstream v0.3.1 release notes (OpenShell + egress policy):
 - **Egress policy UI**: Settings ▸ Security card (list/add/remove approved domains)
   + OpenShell backend status line (`getOpenShellStatus`).
 - **Container image**: `Dockerfile` + `.github/workflows/docker.yml` publish
-  `ghcr.io/andrewyng/openworker:<tag>` + `latest` on tags.
+  `ghcr.io/${{ github.repository }}:<tag>` + `latest` on tags (the repository's
+  own GHCR image — for this repo that is `ghcr.io/batai2026/batsworker`).
 - **e2e**: `security-tab.spec.ts` covers the egress card (add/list/remove) with
   mutable fixture routes for `/v1/egress/policy`.
 - Follow-ups: desktop OpenShell checks landed (Tauri
   `openshell_version` / `docker_host_networking` + Settings ▸ Security card,
   desktop-only); real CLI flags landed (create/exec/delete lifecycle +
-  `sandbox_openshell_policy`) — verify on a host with OpenShell installed.
+  `sandbox_openshell_policy`) — **verified against the real CLI 2026-12-12**
+  (kit v0.1.12: package integrity + argv match; live create/exec/delete cycle
+  needs a Win11 24H2+ or Linux host — Windows-locally the MXC driver has no
+  Win10 support, see `egress-and-openshell.md`).
 
 ## Verification
 
@@ -213,9 +219,12 @@ The last automation gap of the eval loop is closed:
 **Remaining gaps before 1.0**: the real-model matrix baseline is committed
 (`evals/ci-case/real-baseline.json`, deepseek:deepseek-v4.1, run 42419210644);
 OpenShell runs on the real NVIDIA CLI (create/exec/delete lifecycle +
-`sandbox_openshell_policy`) — both still want verification on hosts with the
-real tooling; the frontend's zustand migration has landed three slices — only
-the UI-prefs slice remains planned (see `gui-state-zustand.md`).
+`sandbox_openshell_policy`) — wiring verified against the real CLI **2026-12-12**
+(kit v0.1.12: package integrity + argv match); what's still open is one live
+`create → exec → delete` cycle, which needs a **Win11 24H2+ or Linux** host (this
+dev machine is Win10 22H2; MXC driver has no Win10 support). The frontend's
+zustand migration has landed three slices — only the UI-prefs slice remains
+planned (see `gui-state-zustand.md`).
 
 ## Follow-ups (P2)
 

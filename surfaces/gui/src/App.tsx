@@ -12,7 +12,6 @@ import {
   saveSessionAsProject,
   type Session,
   type RecentWorkspace,
-  type SurfaceVisibility,
   type WorkspaceCommandTrust,
 } from "./api";
 import type { Attachment, Item } from "./types";
@@ -70,6 +69,7 @@ import { useSessionStream } from "./hooks/useSessionStream";
 import { useSendGate } from "./hooks/useSendGate";
 import { newSessionId as newId, useActiveSessionStore } from "./stores/activeSessionStore";
 import { useRunStore } from "./stores/runStore";
+import { useUiPrefsStore } from "./stores/uiPrefsStore";
 
 const SUGGESTIONS = [
   { ico: "⚙", text: "Run the test suite and summarize any failures." },
@@ -130,9 +130,21 @@ export function App() {
   const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({});
   // Settings: show the composer's context-window fill bar. OFF by default (owner ask),
   // so an older backend without the field also shows the session total.
-  const [contextBar, setContextBar] = useState(false);
-  const [surfaces, setSurfaces] = useState<SurfaceVisibility>({ cowork: true, chat: false, code: false });
-  const [mode, setMode] = useState("interactive");
+  // UI preferences (contextBar / surfaces / mode / following / searchOpen) live in
+  // uiPrefsStore — shared across rail, sidebar, composer and session events without
+  // threading through App.tsx props (docs/design/gui-state-zustand.md).
+  const {
+    surfaces,
+    setSurfaces,
+    mode,
+    setMode,
+    contextBar,
+    setContextBar,
+    following,
+    setFollowing,
+    searchOpen,
+    setSearchOpen,
+  } = useUiPrefsStore();
   // Which session the current `mode` value is CONFIRMED for. On a session switch, `mode`
   // still holds the previous session's value until the server's `ready` event delivers the
   // real one — announcing anything in that window posts the old session's banner into the
@@ -220,7 +232,7 @@ export function App() {
   // the topbar when the side panel is hidden, so produced files are never buried.
   // The command-palette search, openable from the collapsed-sidebar topbar cluster (§22). The
   // expanded sidebar owns its own instance; this one exists so search never disappears with it.
-  const [searchOpen, setSearchOpen] = useState(false);
+  // (searchOpen state lives in uiPrefsStore — declared with the other UI prefs above.)
   // A pending composer prefill (text + attachments) pushed from the session start panel —
   // owned by the useComposerPrefill hook.
   const { composerPrefill, prefillComposer } = useComposerPrefill();
@@ -390,7 +402,6 @@ export function App() {
   const atBottomRef = useRef(true);
   const autoScrollingRef = useRef(false);
   const lastScrollTopRef = useRef(0);
-  const [following, setFollowing] = useState(true);
   const scrollToBottom = () => {
     const el = scrollRef.current;
     if (!el) return;

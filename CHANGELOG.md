@@ -20,6 +20,76 @@ where this fork's own release line starts.
 
 ## [Unreleased]
 
+## [1.0.8] — 2026-12-13
+
+### Security
+
+- **The Rust side moved off two more advisory ranges.** `serde_json` 1.0.154 →
+  1.0.157 in `surfaces/gui/src-tauri/Cargo.lock` closes RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650 (`c877423`, #124). The lockfile diff is a version-only bump; no
+  source change was needed.
+- **The `glib` + `proc-macro-error` suppressions retired** with the `tauri 2.13`
+  upgrade, and `glob` + `unzipper` accepted as no-legal-upgrade (F-9e551e7d,
+  F-82406f86, #125; `d876cd7`, #123). Both moves are recorded in
+  `docs/dependency-risk-register.md` with owners and decision points.
+
+### Added
+
+- **A vitest coverage gate, finally.** `npm test` now runs
+  `vitest run --coverage` with floors measured from the real baseline (lines 30,
+  statements 28, functions 20, branches 20 — every floor 2–5pt under the
+  measured values, so a healthy suite does not flake). The guard was
+  reverse-validated three ways: threshold loosened → 2 guard tests fail;
+  the coverage section deleted → 3 fail; restore verified byte-identical
+  (`4c218f8`). W5 in the 2026-12 SWOT is closed.
+- **A keyboard shortcut for the right rail** — ⌘⇧B / Ctrl+Shift+B
+  (`b244a69`, `82a910b`, #116).
+- **The `uiPrefsStore` zustand slice**, completing the store migration 4/4, with the
+  prefs UI reading it through the new selector (`f36874c`).
+- **Real-CLI verification of OpenShell**, recorded 2026-12-12 (SWOT O2
+  close-out; `390f716`). The lesson-ledger and SWOT re-assessments are in too
+  (`d9668bb`, `f24b782`).
+
+### Changed
+
+- **React 19 landed.** `react` + `react-dom` → 19.3.1, together (they must
+  move in lockstep; #96), and the JSX namespace usage migrated so the two
+  typecheck (`5ffb52e`, `a881535`). This had been held back since the SWOT 2026-11
+  analysis as the single biggest front-end risk; the migration is green on both
+  vitest and the full suite.
+- **`pytest-asyncio` fixture-loop deprecation warning silenced** by pinning
+  `asyncio_default_fixture_loop_scope=function` (`45a6203`).
+- **Six `uv` version floors raised** and the citations that rotted with them fixed
+  (F-d9845d22, #122); the `httpx` floor capped at what the graph can actually
+  satisfy (F-e017f4ff, #117). The two `httpx` Dependabot fixes (#106, #110)
+  landed in this range too, and `scripts/check_dependency_declarations.py` now
+  refuses a duplicate declaration across core and extras.
+- **Dependency-bump groups**: `npm-minor-patch` → 7 packages (`8876fa0`),
+  the `actions` group → 2 workflow updates (`f4cd05b`), and `sha2` in `/stt`
+  → 0.11.3 (cargo-minor-patch; `8a0400e`).
+- Dependabot `uv` updater was broken for this repo (every run failed
+  `dependency_file_not_resolvable`) because `httpx` was declared in `dev` extras
+  and in the core dependencies. Dropping the duplicate declaration — not
+  excluding it from the group — fixed the updater; the fix is asserted in
+  `tests/test_dependency_declarations.py` (F-ebc40b42, #106/#110).
+
+### Fixed
+
+- **A malformed inbox response no longer crashes the shell** (`3fe891b`, #113;
+  F-02cf80e5): the response parser now treats a `null` payload as "no inbox"
+  rather than dereferencing it. The security toolchain's dry-run probe landed in
+  the same window (`670c034`, #115).
+- **Cited version floors are checked, not trusted** (F-a3d4352e, #105) and the
+  dependency-audit coverage note is asserted against the tree (F-ae857453, #104);
+  the release updater pointer became a checked thing (F-5b1b0b72, `ed8c3bf`).
+- **The 82% coverage threshold is guarded from silent deletion or loosening** —
+  `tests/test_coverage_gate.py` (`7e26403`, mirror of the W5 vitest gate).
+- **Suppressed advisories now carry an owner and a decision point**; a suppressed
+  row with no owner fails every pytest run (`scripts/run_mutation.py`'s
+  `suppression_owners` target, `dea4da1`, `819f7ea`; ST1 in the 2026-12 SWOT).
+- The GHCR image-ref drift in the roadmap was fixed (`958d3ea`), and the changelog
+  citer re-derivation recorded for the lessons ledger (#112, #114).
+
 ## [1.0.7] — 2026-12-01
 
 ### Security

@@ -51,6 +51,7 @@ New to the codebase? Read in roughly this order:
 | [multi-model.md](design/multi-model.md) | Multi-model routing: fast_model for utility calls, fallback chains, _select_model infrastructure |
 | [memory.md](design/memory.md) | Memory store, injection modes, user rules, memory tools |
 | [teams.md](design/teams.md) | Hash-chained board event log, journal, team chat, worker wake plumbing, `ocw` CLI & MCP server |
+| [coworker-collaboration-channels.md](design/coworker-collaboration-channels.md) | How the pieces talk to each other: subagent `explore`/`delegate_parallel`, team board/journal/chat, `ocw`/MCP/REST open surface, and the rules that hold across all channels |
 | [personas-and-skills.md](design/personas-and-skills.md) | Persona manifests, install/consent lifecycle, skills |
 | [checkpoints.md](design/checkpoints.md) | Turn-level file checkpoints ("time travel"), rollback semantics, storage layout |
 | [persona-distribution.md](design/persona-distribution.md) | minisign-compatible bundle signing, install-time verification, trusted keys, community catalog |
@@ -70,6 +71,7 @@ New to the codebase? Read in roughly this order:
 | [maturity-assessment-2026-11-14.md](maturity-assessment-2026-11-14.md) | 项目成熟度评估报告（2026-11-14）：0.95/1.0，Windows GBK 解码崩溃修复（F-2f26082f）落到 26 个 `subprocess` 调用点 + GBK 字节回归测试 |
 | [maturity-assessment-2026-11-23.md](maturity-assessment-2026-11-23.md) | 项目成熟度评估报告（2026-11-23）：0.95/1.0，独立核验前两期自评无虚高，并列出 3 项过程性未收口（已于 11-29 全部收口） |
 | [maturity-assessment-2026-11-29.md](maturity-assessment-2026-11-29.md) | 项目成熟度评估报告（2026-11-29）：0.97/1.0，11-23 的 5 个缺口全部收口；发现并修复 CONTRIBUTING 的 `gate-stub` 命令本地必红（F-1e4351fd） |
+| [swot-2026-12.md](design/swot-2026-12.md) | SWOT 分析（2026-12-12）：~0.9/1.0；finding 台账 1 open / 严重类全关闭、release 加固确认在 main、6 条 2027 到期豁免；发现里程碑文档镜像注册表归属漂移（ghcr 指向 andrewyng，实际 batai2026） |
 
 ## Repository process
 

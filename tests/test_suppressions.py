@@ -513,3 +513,39 @@ def test_live_repo_is_clean():
     n = len(cs.parse_entries((ROOT / "osv-scanner.toml").read_text(encoding="utf-8")))
     assert n >= 1, "osv-scanner.toml has no [[IgnoredVulns]] at all"
     assert f"{n} suppression(s)" in out, out
+
+
+def test_every_live_entry_has_an_owner():
+    """Debt with a due date but no accountable person is a countdown, not a
+    plan (SWoT T1/ST1). Every row in the advisory map must name who decides on
+    its expiry -- and the rendered register must show that owner, or the table
+    silently degrades back to 'date only'.
+
+    Two anchors, because each misses a different failure:
+      * ADVISORIES itself -- catches a new entry added without an owner.
+      * the rendered table -- catches an owner that exists but was dropped from
+        the output (the register is what a reader actually sees).
+    """
+    entries = cs.parse_entries((ROOT / "osv-scanner.toml").read_text(encoding="utf-8"))
+    for entry in entries:
+        meta = cs.ADVISORIES.get(str(entry.get("id") or "").lower())
+        assert meta is not None
+        assert meta.get("owner"), (
+            f"{entry['id']} has no owner in ADVISORIES -- name who decides on its "
+            "expiry, or this row is just a countdown."
+        )
+
+    pins = {eco: cs.load_pins(ROOT, eco)[0]
+            for eco in {m["ecosystem"] for m in cs.ADVISORIES.values()}}
+    reports = cs.audit(entries, pins, dt.date(2026, 11, 18))
+    for report in reports:
+        if report.status == "alive":
+            assert report.owner, f"{report.id} is alive but has no owner on the report"
+
+    md = cs.render_markdown(reports, dt.date(2026, 11, 18))
+    assert "| due | owner | advisory | package | why it cannot be fixed |" in md, md
+    rows = [ln for ln in md.splitlines() if ln.startswith("|") and "`" in ln]
+    assert rows, "no data rows rendered"
+    for row in rows:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        assert cells[1] != "&mdash;" and cells[1], f"owner column empty: {row}"
