@@ -115,7 +115,7 @@ def test_every_pytest_run_carries_the_cov_flag() -> None:
     ]
     assert not broken, (
         "these pytest invocations lack --cov --cov-report, so fail_under cannot bite "
-        f"(AGENTS.md 11.2: comments that merely mention --cov do not count):\n"
+        "(AGENTS.md 11.2: comments that merely mention --cov do not count):\n"
         + "\n".join(broken)
     )
 
