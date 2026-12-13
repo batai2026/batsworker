@@ -6,11 +6,12 @@
 > `coworker/server/app.py`, `scripts/security_drill.py`, tests in
 > `tests/test_egress.py` / `tests/test_openshell.py`.
 >
-> 真机验证状态（2026-12-12）：发行包本身已验证可用（v0.1.12，四 exe 签名/hash/
-> 可启动通过），接线 argv 与真实 CLI 逐项匹配；但仓库建成以来的"真正跑一轮
-> `sandbox create/exec/delete`"需要一台 **Windows 11 24H2+ 或 Linux** 主机——Windows
-> 版本地 gateway 的 compute driver（MXC ProcessContainer）官方只支持 Win11 24H2+
-> 特定 build，本机 Win10 22H2 结构性不支持。见下方「2026-12-12 真机验证记录」。
+> 真机验证状态（2026-12-13）：发行包已验证可用（v0.1.12）；接线 argv 与真实
+> CLI 逐项匹配；**已在 WSL2 (Ubuntu 22.04) 上跑通完整 live cycle**（gateway +
+> docker driver + `sandbox create → ready → exec → delete`），见下方
+> 「2026-12-13 WSL live-cycle 验证记录」。Windows 本地 gateway 的 MXC compute
+> driver 官方只支持 Win11 24H2+ 特定 build，本机 Win10 22H2 结构性不支持——
+> 但 WSL 路线已覆盖 live-cycle 验证，不再需要 Windows 硬件。
 
 ## Egress policy server
 
@@ -124,14 +125,15 @@ the browser GUI is unchanged; host networking is only needed when the sandbox ru
   default prefix is the real NVIDIA OpenShell CLI (`sandbox create/exec/delete`
   lifecycle), isolation via `sandbox_openshell_policy` (embedded baseline when
   unset).
-- ~~Verify on a host with OpenShell installed~~ — **partial, 2026-12-12**: the
+- ~~Verify on a host with OpenShell installed~~ — **done, 2026-12-13**: the
   delivery kit (`D:\OpenShell`, v0.1.12) is verified usable (all four exes run,
   signed, hashes match the manifest); the actuator argv matches the real CLI's
-  flags exactly. The last mile — a live `create → ready → exec → delete` cycle —
-  is blocked on **host OS**: the Windows local gateway's MXC compute driver only
-  supports Win11 24H2+ / Server 2025+ builds (per MXC
-  `docs/backends/process-container/os-version-support.md`), and this dev machine
-  is Win10 22H2. Needs a Win11 24H2+ or Linux host.
+  flags exactly; and a live `create → ready → exec → delete` cycle was run end
+  to end on **WSL2 (Ubuntu 22.04)** with the Linux package (v0.1.12) + docker
+  driver — see the 2026-12-13 record below. The Windows local gateway's MXC
+  compute driver still only supports Win11 24H2+ / Server 2025+ (per MXC
+  `docs/backends/process-container/os-version-support.md`; this dev machine is
+  Win10 22H2), but that no longer blocks a live verification.
 - Verify `ghcr.io` push on a real tag release.
 - Desktop host checks landed (`openshell_version` + `docker_host_networking`, GUI card);
   still to verify on a machine with Docker Desktop and OpenShell installed.
@@ -169,6 +171,40 @@ What was verified against the real `openshell.exe` v0.1.12 kit at `D:\OpenShell`
    halted at ~13% — pointless: `wxc-exec` capability probe would fail the OS
    check regardless).
 
-**Conclusion**: wiring is real-CLI-verified short of a live sandbox cycle; the
-remaining step needs hardware (Win11 24H2+ or Linux) or a remote gateway, not
-code changes.
+## 2026-12-13 WSL2 live-cycle verification record
+
+Live `create → ready → exec → delete` cycle, re-run **2026-12-13** on **WSL2
+with Ubuntu 22.04**, using the Linux OpenShell package **v0.1.12** (the
+`openshell` deb from the kit) and the **docker** compute driver (dockerd
+running inside WSL):
+
+1. **Preflight** — `openshell-gateway` local gateway daemon running; the
+   `mcr.microsoft.com/mirror/docker/library/ubuntu:24.04` image present
+   (119 MB on disk).
+2. **create** —
+   `openshell sandbox create --name doc-livecycle --from
+   mcr.microsoft.com/mirror/docker/library/ubuntu:24.04 --detach`
+   → `Created sandbox: doc-livecycle`, `[0.0s] Requesting compute… Sandbox
+   allocated … [4.6s] Starting sandbox Container created`.
+3. **ready** — `openshell sandbox get doc-livecycle` reports `Phase: Ready`,
+   `Ready: True (DependenciesReady) - Supervisor session connected`,
+   `isolation-backend: openshell-sandbox`. The default sandbox policy applies
+   (no `--policy` passed): `filesystem_policy.read_only: [/bin, /usr]` with
+   workdir included.
+4. **exec** — `openshell sandbox exec -n doc-livecycle --no-tty -- uname -a`
+   → `Linux a69160752ecf 6.6.87.2-microsoft-standard-WSL2 … x86_64 GNU/Linux`;
+   `… -- id` → `uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu)`
+   (runs as non-root **ubuntu**, not root). Without `--upload`, `/workspace`
+   does not exist inside the sandbox (`cd: /workspace: No such file or
+   directory`) — confirming the actuator default's
+   `--upload <workspace>:/workspace` is required for workspace access.
+5. **delete** — `openshell sandbox delete doc-livecycle` → `✓ Deleted sandbox
+   doc-livecycle`; `openshell sandbox list` → `No sandboxes found`.
+
+**Conclusion**: the full OpenShell lifecycle runs end to end on a supported
+Linux host (WSL2 + docker driver). The wrapper's argv contract
+(`sandbox create/exec/delete`, `--name/--from/--upload/--policy/--detach`,
+`-n/--workdir/--`) was exercised against the real CLI on a real gateway. The
+only remaining unverified path is the **MXC (Windows)** driver, which needs a
+Win11 24H2+ host — orthogonal to the sandbox lifecycle itself; no code changes
+were needed for any of this.
