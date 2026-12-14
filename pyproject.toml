@@ -8,10 +8,10 @@ version = "1.0.8"
 description = "Agent coworker platform — provider-agnostic agentic coworker runtime"
 requires-python = ">=3.10"
 dependencies = [
-    "openai>=3.63.0",
-    "anthropic>=2.16.0",  # native Claude Messages API provider
+    "openai>=3.66.0",
+    "anthropic>=2.20.0",  # native Claude Messages API provider
     "google-genai>=1.0",  # native Gemini provider
-    "google-auth>=2.63.2",  # Vertex credentials (service account / ADC / MaaS bearer)
+    "google-auth>=2.63.5",  # Vertex credentials (service account / ADC / MaaS bearer)
     "textual>=1.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.54.0",
@@ -50,7 +50,7 @@ dependencies = [
     # was verified against this suite. The pin on the next line, not this comment, is
     # the authority on which line we are on -- this comment used to restate the bound,
     # and that second copy is exactly what went stale (F-a3d4352e).
-    "pypdf>=7.2.0,<8",
+    "pypdf>=7.3.1,<8",
     "pypdfium2>=4",
     # IANA tz database for zoneinfo. Windows ships no system tz db, so without this every
     # named schedule timezone (UTC, Asia/Kolkata, …) silently falls back to local time.
@@ -71,18 +71,18 @@ dev = [
     # `project.dependencies[12]` as `httpx*` and fail PEP-508 validation. Anything
     # installing `.[dev]` still gets httpx, from the core list. Pinned by
     # tests/test_dependency_declarations.py (F-ebc40b42).
-    "ruff>=0.17.3",
+    "ruff>=0.17.7",
     "pytest-cov>=6",
     "mypy>=1.13",
 ]
 # Inbound messaging listeners (outbound send_message needs only httpx, already a core dep).
 # aiohttp is slack-bolt's Socket Mode transport at runtime (and the FakeSlack test harness
 # drives the real handler) — declare it so CI installs it, not just transitively.
-messaging = ["python-telegram-bot>=21", "slack-bolt>=1.18", "aiohttp>=3.9"]
+messaging = ["python-telegram-bot>=21", "slack-bolt>=1.31.1", "aiohttp>=3.9"]
 # Interactive Cowork browser automation.
-browser = ["playwright>=1.65.3"]
+browser = ["playwright>=1.66.0"]
 # AWS Bedrock provider (lazy-imported; desktop builds bundle it, pip users opt in).
-bedrock = ["boto3>=1.44.18"]
+bedrock = ["boto3>=1.44.23"]
 # Packaging toolchain for a release build. `typer` is build-time only: PyInstaller walks
 # the `mcp` package and `mcp.cli` calls sys.exit() at import when typer is absent.
 build = ["pyinstaller>=6", "typer"]
