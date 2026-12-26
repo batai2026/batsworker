@@ -161,6 +161,35 @@ class TeamsMixin(ManagerBase):
         except (TeamsBoardError, ValueError) as error:
             return {"error": str(error)}
 
+    def session_pipelines(self, session_id: str) -> dict[str, Any]:
+        """The session board's pipelines (user-side read): stages, derived status,
+        current stage."""
+        space = self._board_space(session_id)
+        if space is None:
+            return {"pipelines": []}
+        return {"pipelines": self.team_store.list_pipelines(space)}
+
+    def create_session_pipeline(
+        self, session_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """User-side pipeline creation — the human half of the gate acts as USER.
+        Same stage contract as the lead tool: one item per stage, chained."""
+        space = self._board_space(session_id)
+        if space is None:
+            return {"error": "this session has no board"}
+        try:
+            pipeline = self.team_store.create_pipeline(
+                space,
+                self._user_actor(),
+                name=str(body.get("name", "")),
+                stages=list(body.get("stages") or []),
+                case=str(body.get("case") or "") or None,
+            )
+        except (TeamsBoardError, ValueError) as error:
+            return {"error": str(error)}
+        self.kick_team_tick()  # stage 0's assignee has news
+        return pipeline
+
     def board_create_items(
         self, session_id: str, items: list[dict[str, Any]]
     ) -> dict[str, Any]:
@@ -1072,6 +1101,32 @@ class TeamsMixin(ManagerBase):
                         ),
                     }
                 )
+            elif event["kind"] == "pipeline_advanced":
+                # Pipeline chaining: the stage before this one passed the gate, so
+                # this stage's declared assignee starts now. The reader who IS the
+                # assignee gets an actionable assignment line.
+                assignee = payload.get("assignee") or ""
+                pname = payload.get("name") or "pipeline"
+                stage_no = payload.get("stage")
+                stage_count = payload.get("stages")
+                if reader and assignee == reader:
+                    lines.append(
+                        f"Pipeline “{pname}” stage"
+                        f" {int(stage_no) + 1 if isinstance(stage_no, int) else '?'}"
+                        f"/{stage_count or '?'} starts now: {title}.\n"
+                        f"  Done when: {item['criteria'] if item else ''}"
+                        + (
+                            f"\n  Details: {item['description']}"
+                            if item is not None and item.get("description")
+                            else ""
+                        )
+                    )
+                    rows.append({**row, "kind": "assigned", "assignee": assignee})
+                else:
+                    lines.append(
+                        f"Pipeline “{pname}” advanced: {title} assigned to {assignee}"
+                    )
+                    rows.append({**row, "kind": "assigned", "assignee": assignee})
         for chat in chats or []:
             who = chat["author"] if chat["author_role"] != "user" else "[User]"
             lines.append(f"# team chat — {who}: {clamp(chat['text'])}")

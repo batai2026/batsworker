@@ -55,6 +55,21 @@ def build(dialect, *, space: str):
         except (BoardError, ValueError) as error:
             return {"error": str(error)}
 
+    if role in ("lead", "user"):
+
+        @mcp.tool()
+        def board_create_pipeline(name: str, stages: list[dict[str, Any]]) -> Any:
+            """Create a multi-stage pipeline: one work item per stage, chained so each
+            stage starts only when the stage before it is done (the verification
+            gate). Each stage: {title, criteria, assignee, description?}."""
+            return _safe(dialect.create_pipeline, space, name=name, stages=stages)
+
+        @mcp.tool()
+        def board_pipelines() -> Any:
+            """List this board's pipelines: stages with item state, derived status
+            (running/done/canceled) and the current stage."""
+            return _safe(lambda: {"pipelines": dialect.list_pipelines(space)})
+
     @mcp.tool()
     def board_list(state: str = "", assignee: str = "") -> Any:
         """List work items on the board, optionally filtered by state

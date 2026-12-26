@@ -78,6 +78,16 @@ class BoardDialect(Protocol):
     def assign(self, space: str, item_id: int, assignee: str) -> dict[str, Any]: ...
     def claim(self, space: str, item_id: int) -> dict[str, Any]: ...
     def link(self, space: str, src: int, kind: str, dst: int) -> dict[str, Any]: ...
+    def get_pipeline(self, space: str, pipeline_id: int) -> dict[str, Any]: ...
+    def create_pipeline(
+        self,
+        space: str,
+        *,
+        name: str,
+        stages: list[dict[str, Any]],
+        case: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+    def list_pipelines(self, space: str) -> list[dict[str, Any]]: ...
     def attach(
         self,
         space: str,
@@ -202,6 +212,24 @@ class LocalDialect:
 
     def link(self, space: str, src: int, kind: str, dst: int) -> dict[str, Any]:
         return self.store.link(space, self.actor, src, kind, dst)
+
+    def get_pipeline(self, space: str, pipeline_id: int) -> dict[str, Any]:
+        return self.store.get_pipeline(space, pipeline_id)
+
+    def create_pipeline(
+        self,
+        space: str,
+        *,
+        name: str,
+        stages: list[dict[str, Any]],
+        case: Optional[str] = None,
+    ) -> dict[str, Any]:
+        return self.store.create_pipeline(
+            space, self.actor, name=name, stages=stages, case=case
+        )
+
+    def list_pipelines(self, space: str) -> list[dict[str, Any]]:
+        return self.store.list_pipelines(space)
 
     def attach(
         self,
@@ -435,6 +463,25 @@ class RemoteDialect:
         return self._post(
             "/v1/board/link", {"space": space, "src": src, "kind": kind, "dst": dst}
         )
+
+    def get_pipeline(self, space: str, pipeline_id: int) -> dict[str, Any]:
+        return self._get("/v1/board/pipeline", {"space": space, "id": pipeline_id})
+
+    def create_pipeline(
+        self,
+        space: str,
+        *,
+        name: str,
+        stages: list[dict[str, Any]],
+        case: Optional[str] = None,
+    ) -> dict[str, Any]:
+        return self._post(
+            "/v1/board/pipelines",
+            {"space": space, "name": name, "stages": stages, "case": case},
+        )
+
+    def list_pipelines(self, space: str) -> list[dict[str, Any]]:
+        return self._get("/v1/board/pipelines", {"space": space})["pipelines"]
 
     def attach(
         self,

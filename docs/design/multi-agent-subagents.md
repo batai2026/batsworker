@@ -429,4 +429,40 @@ fetch-then-execute 地板看不到它），**它消耗的 token 也不计入父�
 2. 该 token 记账为**整数总 token 数**（input+output+cache_read+cache_write），不含 per-model 拆分的 sidecar；若要按模型归类消费，需要事件携带 per-model 明细（本轮未做）。
 3. 子运行创建文件写入父 `SessionFiles` 后，父引擎的 read-before-write 仅按父自身的 read 记录判断（子读过的文件父不自动视为已读）——`adopt` 只合并“创建” provenance，不合并读记录，避免越权改写子运行的读上下文。
 
+## 18. P3 实施记录：pipeline/review loop 一等编排
+
+### 18.1 设计（与既有机制的关系）
+
+- **流水线 = 阶段链，复用全部既有机制**：每个阶段是一个普通工作项（title + criteria + assignee），`blocks` 链连接；推进不是新状态机——阶段 `done` 是唯一推进信号，而 `done` 本身就是验证门（reviewer 在场时只有其裁决或 USER 能签收，P1b 的职责分离原样生效），所以门禁自动跨阶段串联。
+- **第二个事实来源被拒绝**：流水线状态从阶段项的 state 派生（`running/done/canceled`），不另存字段；创建即快照阶段规约（item id、声明 assignee）进 `PIPELINE_CREATED` 事件，`PIPELINE_ADVANCED` 事件记录“哪一步、为何、交给谁”，链校验/rebuild 原样可用。
+- **推进即指派**：`PIPELINE_ADVANCED` 复用 `ITEM_ASSIGNED` 的投影与 feed 语义（新指派的唤醒由既有管线送达），只是 actor 记为 `pipeline`（role=SYSTEM，不可 transition 任何项，仅记账身份）。
+
+### 18.2 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `coworker/teams/store.py` | `PIPELINE_CREATED`/`PIPELINE_ADVANCED` 事件与投影（`team_pipelines`/`team_pipeline_stages` 表，rebuild 参与重放）；`create_pipeline`（先验证全部阶段再创建，坏批次零创建；stages 链 blocks 链接；阶段 0 立即指派）；`get_pipeline`/`list_pipelines`（状态派生 + 当前阶段）；`_advance_pipeline`（done 时同锁推进下一阶段：仅当阶段 open+unassigned 且声明了 assignee）；`transition` 在 `→done` 时同事务调用推进 |
+| `coworker/teams/tools.py` | lead 动词集 + `create_pipeline`（显式 schema，保留嵌套阶段 `title` 参数）/`list_pipelines`；`_CREATE_PIPELINE_SCHEMA` |
+| `coworker/teams/dialect.py` | Protocol + Local + Remote 增加 `get_pipeline`/`create_pipeline`/`list_pipelines`（Remote 走 `/v1/board/pipeline(s)`） |
+| `coworker/teams/mcp_server.py` | lead/user 角色新增 `board_create_pipeline`/`board_pipelines` MCP 工具 |
+| `coworker/server/manager_teams.py` | `session_pipelines`/`create_session_pipeline`（用户侧，act as USER）；唤醒 digest 新增 `pipeline_advanced` 分支：新指派者收到可执行的 assignment 行（阶段号/名称/Done when），lead 收到进展行 |
+| `coworker/server/routes/teams_board.py` | `GET/POST /v1/sessions/{id}/pipelines`（用户侧）；`GET /v1/board/pipelines`、`GET /v1/board/pipeline`、`POST /v1/board/pipelines`（开放面，lead/user 令牌可建，store 二次校验） |
+| `coworker/teams/cli.py` | `ocw pipeline list [--id N]`、`ocw pipeline create NAME --stages <json|file>`（utf-8-sig 容忍 BOM；输出 ASCII 友好） |
+| `tests/test_team_pipeline.py`（新） | 15 项测试 |
+| `tests/test_team_board.py`、`tests/test_team_open_surface.py` | lead 工具集断言更新；CLI pipeline 命令测试 |
+| `tests/data/route_inventory.txt` | 基线重生成（239 路由） |
+
+### 18.3 验证结果
+
+- `pytest tests/test_team_pipeline.py -q`：**15 passed**（创建校验/零创建、只指派阶段 0、done 推进+wake feed、reviewer 门禁跨阶段串联、打回不推进、取消阶段流水线停摆与恢复、手工指派不被覆盖、非流水线项不受影响、list/get、rebuild+链校验、工具面/schema、digest 播报、REST 用户侧与开放面 403）。
+- 回归：`pytest tests/test_team_board.py tests/test_team_store.py tests/test_team_wake.py tests/test_teams_reviewer.py tests/test_team_scaling.py tests/test_team_open_surface.py tests/test_team_journal.py tests/test_route_inventory.py tests/test_manager_contract.py -q`：**122 passed**。
+- `ruff check`：All checks passed；`python tools/typecheck.py`：ratchet 通过。
+
+### 18.4 收敛与遗留
+
+1. **人工审批节点**：流水线阶段进入 `review` 后，USER 经 GUI 看板/REST（`board_transition`，act as USER）即完成人工裁决——现有审批面已覆盖，无需新代码；若需要“必须人工签收”的阶段门（禁止 reviewer 自动通过），后续可在阶段规约加 `gate: user`。
+2. 阶段打回（review→in_progress）与取消即停链：无自动重试/回退语义，与看板“打回即靠 assignee 消化”的原则一致。
+3. GUI 看板尚未渲染流水线分组视图（阶段链的 blocks 链接与 pipeline 端点已就绪）；`create_pipeline` 工具/CLI/REST 三入口均已可用。
+4. 竞标/投票与跨团队协作仍按 §12 排期。
+
 

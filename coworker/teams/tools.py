@@ -19,7 +19,16 @@ from .journal import JournalStore
 from .model import Actor, BoardError, Role
 from .store import TeamStore
 
-LEAD_VERBS = ("create_item", "list_items", "transition", "comment", "assign", "link")
+LEAD_VERBS = (
+    "create_item",
+    "list_items",
+    "transition",
+    "comment",
+    "assign",
+    "link",
+    "create_pipeline",
+    "list_pipelines",
+)
 # Workers file items too (a bug spotted in passing, a follow-up) — new items land
 # `open` and unassigned; nothing runs until the item is assigned. `claim` is
 # self-assignment: on an open-claims board (the default) a worker may pick up an
@@ -55,6 +64,41 @@ _CREATE_ITEM_SCHEMA = {
                 "case": {"type": "string"},
             },
             "required": ["title", "criteria"],
+        },
+    },
+}
+
+
+_CREATE_PIPELINE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "create_pipeline",
+        "description": (
+            "Create a multi-stage PIPELINE: one work item per stage, chained so"
+            " each stage starts only when the previous one is DONE (verified at"
+            " review — with a reviewer staffed, only its verdict completes a"
+            " stage). Stage 0 is assigned now; later stages start automatically."
+            " Each stage: {title, criteria, assignee, description?}."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "stages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "criteria": {"type": "string"},
+                            "assignee": {"type": "string"},
+                            "description": {"type": "string"},
+                        },
+                        "required": ["title", "criteria", "assignee"],
+                    },
+                },
+            },
+            "required": ["name", "stages"],
         },
     },
 }
@@ -154,6 +198,21 @@ def board_tools(
         `blocks` (src blocks dst)."""
         return _call(store.link, space, actor, src, kind, dst)
 
+    def create_pipeline(name: str, stages: list) -> dict:
+        """Create a multi-stage pipeline: one work item per stage, chained so each
+        stage starts only when the stage before it is done (the verification gate).
+        Each stage is {title, criteria, assignee, description?}; stage 0 is assigned
+        at creation, later stages start automatically when the prior stage is done."""
+        return _call(store.create_pipeline, space, actor, name=name, stages=stages)
+
+    def list_pipelines() -> dict:
+        """List the board's pipelines: stages with their item state, derived status
+        (running/done/canceled) and the current stage."""
+        try:
+            return {"pipelines": store.list_pipelines(space)}
+        except (BoardError, ValueError) as error:
+            return {"error": str(error)}
+
     def attach_image(item: int, path: str, caption: str = "") -> dict:
         """Attach a screenshot or image file (png/jpg/gif/webp, ≤10MB) to a work
         item so the lead/reviewer can SEE what you did — pair it with your review
@@ -191,6 +250,8 @@ def board_tools(
         wrapped = _wrap(local[name])
         if name == "create_item":
             wrapped.__coworker_schema__ = _CREATE_ITEM_SCHEMA
+        if name == "create_pipeline":
+            wrapped.__coworker_schema__ = _CREATE_PIPELINE_SCHEMA
         out.append(wrapped)
     return out
 

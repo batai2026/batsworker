@@ -107,6 +107,30 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("kind", choices=("parent", "blocks"))
     p.add_argument("dst", type=int)
 
+    pipeline = sub.add_parser("pipeline", help="multi-stage pipelines (lead/user)")
+    pipeline_sub = pipeline.add_subparsers(dest="cmd")
+
+    def pcmd(name: str, func, help: str):
+        p = pipeline_sub.add_parser(name, help=help)
+        _backing_args(p)
+        p.set_defaults(func=func, cmd=name)
+        return p
+
+    p = pcmd("list", _cmd_pipeline_list, "list this board's pipelines")
+    p.add_argument("--id", type=int, default=None, help="show one pipeline in full")
+
+    p = pcmd("create", _cmd_pipeline_create, "create a pipeline (JSON inline or file)")
+    p.add_argument("name")
+    p.add_argument(
+        "--stages",
+        required=True,
+        help=(
+            "stages as JSON: [{'title','criteria','assignee','description'?}]"
+            " — or a path to a .json file holding that array"
+        ),
+    )
+    p.add_argument("--case", default="")
+
     p = cmd("policy", _cmd_policy, "show or set the board's claim policy")
     p.add_argument("--claims", choices=CLAIM_POLICIES, default="")
 
@@ -305,6 +329,76 @@ def _cmd_create(args) -> int:
         case=args.case or None,
     )
     print(json.dumps(item, indent=2) if args.json else f"created #{item['id']}")
+    return 0
+
+
+def _print_pipeline(pipeline: dict, *, full: bool = False) -> None:
+    stage_now = pipeline.get("current_stage")
+    stage_label = (
+        f"stage {stage_now + 1}/{len(pipeline['stages'])}"
+        if stage_now is not None
+        else "all stages done"
+    )
+    print(
+        f"#{pipeline['pipeline_id']} {pipeline['name']} -"
+        f" {pipeline['status']} ({stage_label})"
+    )
+    for stage in pipeline["stages"]:
+        marker = ">" if stage["index"] == stage_now else " "
+        print(
+            f"  {marker} {stage['index'] + 1}. {stage['title']} -"
+            f" {stage['state']} ({stage['assigned_to'] or stage['assignee'] or 'unassigned'})"
+        )
+    if full:
+        print("created: " + pipeline.get("created_ts", ""))
+
+
+def _cmd_pipeline_list(args) -> int:
+    dialect = _dialect(args)
+    space = _space(args)
+    if args.id is not None:
+        pipeline = dialect.get_pipeline(space, args.id)
+        if args.json:
+            print(json.dumps(pipeline, indent=2))
+        else:
+            _print_pipeline(pipeline, full=True)
+        return 0
+    pipelines = dialect.list_pipelines(space)
+    if args.json:
+        print(json.dumps(pipelines, indent=2))
+        return 0
+    if not pipelines:
+        print("no pipelines")
+        return 0
+    for pipeline in pipelines:
+        _print_pipeline(pipeline)
+    return 0
+
+
+def _cmd_pipeline_create(args) -> int:
+    raw = args.stages.strip()
+    try:
+        if raw.startswith("["):
+            stages = json.loads(raw)
+        else:
+            # utf-8-sig: tolerate a BOM from PowerShell/editor-written files.
+            stages = json.loads(
+                Path(raw).expanduser().read_text(encoding="utf-8-sig")
+            )
+    except (ValueError, OSError) as error:
+        print(f"error: --stages is not valid JSON or a readable file: {error}", file=sys.stderr)
+        return 1
+    try:
+        pipeline = _dialect(args).create_pipeline(
+            _space(args), name=args.name, stages=stages, case=args.case or None
+        )
+    except BoardError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(pipeline, indent=2))
+    else:
+        _print_pipeline(pipeline)
     return 0
 
 

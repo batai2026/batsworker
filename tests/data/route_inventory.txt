@@ -78,6 +78,8 @@ GET	/v1/sessions/{session_id}/board/item	session_board_item
 GET	/v1/sessions/{session_id}/board/attachment	session_board_attachment
 POST	/v1/sessions/{session_id}/board/comment	session_board_comment
 POST	/v1/sessions/{session_id}/board/transition	session_board_transition
+GET	/v1/sessions/{session_id}/pipelines	session_pipelines
+POST	/v1/sessions/{session_id}/pipelines	session_create_pipeline
 GET	/v1/teams/{team_id}/chat	team_chat
 POST	/v1/teams/{team_id}/chat	team_chat_post
 GET	/v1/teams/journal	teams_journal
@@ -93,6 +95,8 @@ POST	/v1/board/items/comment	board_comment_item
 POST	/v1/board/items/assign	board_assign_item
 POST	/v1/board/items/claim	board_claim_item
 POST	/v1/board/link	board_link_items
+GET	/v1/board/pipelines	board_list_pipelines
+POST	/v1/board/pipelines	board_create_pipeline
 POST	/v1/board/items/attach	board_attach
 GET	/v1/board/attachment	board_attachment
 GET	/v1/board/policy	board_get_policy

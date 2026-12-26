@@ -96,6 +96,16 @@ def build_teams_board_router(manager: SessionManager) -> APIRouter:
             comment=str(body.get("comment", "")),
         )
 
+    # Pipelines (first-class multi-stage orchestration): the session's board
+    # pipelines, user-side read + create (acts as USER — the human half of the gate).
+    @router.get("/v1/sessions/{session_id}/pipelines")
+    def session_pipelines(session_id: str) -> dict[str, Any]:
+        return manager.session_pipelines(session_id)
+
+    @router.post("/v1/sessions/{session_id}/pipelines")
+    def session_create_pipeline(session_id: str, body: dict) -> dict[str, Any]:
+        return manager.create_session_pipeline(session_id, body or {})
+
     @router.get("/v1/teams/{team_id}/chat")
     def team_chat(team_id: str) -> dict[str, Any]:
         return manager.team_chat(team_id)
@@ -268,6 +278,41 @@ def build_teams_board_router(manager: SessionManager) -> APIRouter:
                 int(body.get("dst", 0)),
             ),
         )
+
+    @router.get("/v1/board/pipelines")
+    def board_list_pipelines(request: Request, space: str):
+        return _board(
+            manager,
+            request,
+            lambda actor: {
+                "pipelines": manager.team_store.list_pipelines(space)
+            },
+        )
+
+    @router.get("/v1/board/pipeline")
+    def board_get_pipeline(request: Request, space: str, id: int):
+        return _board(
+            manager,
+            request,
+            lambda actor: manager.team_store.get_pipeline(space, int(id)),
+        )
+
+    @router.post("/v1/board/pipelines")
+    def board_create_pipeline(request: Request, body: dict):
+        body = body or {}
+
+        def run(actor):
+            pipeline = manager.team_store.create_pipeline(
+                str(body.get("space", "")),
+                actor,
+                name=str(body.get("name", "")),
+                stages=list(body.get("stages") or []),
+                case=str(body.get("case") or "") or None,
+            )
+            manager.kick_team_tick()  # stage 0's assignee has news
+            return pipeline
+
+        return _board(manager, request, run)
 
     @router.post("/v1/board/items/attach")
     def board_attach(request: Request, body: dict):

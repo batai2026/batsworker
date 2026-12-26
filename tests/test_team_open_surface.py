@@ -518,6 +518,57 @@ def test_cli_headless_flow(tmp_path, capsys):
     assert "found it" in capsys.readouterr().out
 
 
+def test_cli_pipeline_commands(tmp_path, capsys):
+    import json as _json
+
+    from coworker.teams.cli import main
+
+    space_args = ["--db", str(tmp_path), "--space", "proj"]
+    stages_file = tmp_path / "stages.json"
+    stages_file.write_text(
+        _json.dumps(
+            [
+                {"title": "Stage A", "criteria": "a done", "assignee": "nia"},
+                {"title": "Stage B", "criteria": "b done", "assignee": "webb"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert main(
+        [
+            "pipeline", "create", "Ship login", "--stages", str(stages_file),
+            "--case", "ship", *space_args, "--actor", "lead-1", "--role", "lead",
+        ]
+    ) == 0
+    out = capsys.readouterr().out
+    assert "Ship login" in out and "running" in out and "Stage A" in out
+
+    assert main(["pipeline", "list", *space_args, "--json"]) == 0
+    pipelines = _json.loads(capsys.readouterr().out)
+    assert pipelines[0]["name"] == "Ship login"
+    assert pipelines[0]["current_stage"] == 0
+    assert [s["assignee"] for s in pipelines[0]["stages"]] == ["nia", "webb"]
+
+    assert main(
+        ["pipeline", "list", "--id", str(pipelines[0]["pipeline_id"]), *space_args]
+    ) == 0
+    assert "created:" in capsys.readouterr().out
+    # inline JSON also works
+    assert main(
+        [
+            "pipeline", "create", "Inline",
+            "--stages", '[{"title":"One","criteria":"c","assignee":"nia"}]',
+            *space_args, "--actor", "lead-1", "--role", "lead",
+        ]
+    ) == 0
+    capsys.readouterr()
+    # bad stages JSON exits 1 with a message on stderr
+    assert main(
+        ["pipeline", "create", "Broken", "--stages", "not-json", *space_args]
+    ) == 1
+    assert "not valid JSON" in capsys.readouterr().err
+
+
 def test_cli_token_mint_and_list(tmp_path, capsys):
     from coworker.teams.cli import main
 

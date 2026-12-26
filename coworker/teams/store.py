@@ -60,6 +60,14 @@ ITEM_TRANSITIONED = "item_transitioned"
 ITEM_COMMENTED = "item_commented"
 ITEM_ASSIGNED = "item_assigned"
 ITEM_LINKED = "item_linked"
+# First-class pipeline orchestration: a pipeline is an ordered chain of stage items.
+# Only the first stage is assigned at creation; every later stage is assigned by
+# PIPELINE_ADVANCED when the stage before it reaches done (which, with a reviewer
+# staffed, means the reviewer's verdict — the verification gate chains).
+PIPELINE_CREATED = "pipeline_created"
+PIPELINE_ADVANCED = "pipeline_advanced"
+# The actor id the log attributes automatic pipeline advances to.
+PIPELINE_ACTOR = "pipeline"
 
 _HASHED_FIELDS = (
     "ts",
@@ -154,6 +162,23 @@ class TeamStore:
                 space TEXT NOT NULL,
                 actor_id TEXT NOT NULL,
                 PRIMARY KEY (space, actor_id)
+            );
+            CREATE TABLE IF NOT EXISTS team_pipelines (
+                space TEXT NOT NULL,
+                pipeline_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                stages TEXT NOT NULL,
+                created_ts TEXT NOT NULL,
+                created_seq INTEGER NOT NULL,
+                PRIMARY KEY (space, pipeline_id)
+            );
+            CREATE TABLE IF NOT EXISTS team_pipeline_stages (
+                space TEXT NOT NULL,
+                item_id INTEGER NOT NULL,
+                pipeline_id INTEGER NOT NULL,
+                stage_index INTEGER NOT NULL,
+                assignee TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (space, item_id)
             );
             """)
         self._conn.commit()
@@ -457,6 +482,10 @@ class TeamStore:
         with self._lock:
             self._conn.execute("DELETE FROM team_items WHERE space = ?", (space,))
             self._conn.execute("DELETE FROM team_links WHERE space = ?", (space,))
+            self._conn.execute("DELETE FROM team_pipelines WHERE space = ?", (space,))
+            self._conn.execute(
+                "DELETE FROM team_pipeline_stages WHERE space = ?", (space,)
+            )
             rows = self._conn.execute(
                 "SELECT seq, ts, kind, actor, item_id, payload FROM team_events"
                 " WHERE space = ? ORDER BY seq",
@@ -622,6 +651,11 @@ class TeamStore:
                 },
                 taint=taint,
             )
+            if target is ItemState.DONE:
+                # Pipeline chaining: a stage that passed the gate starts the next
+                # one. Runs under the same lock (RLock) as the transition, so the
+                # advance is atomic with the done move.
+                self._advance_pipeline(space, item_id)
         return self.get_item(space, item_id, seq=event["seq"])
 
     def comment(
@@ -809,6 +843,206 @@ class TeamStore:
                 payload={"src": src, "kind": kind, "dst": dst},
             )
 
+    # ----------------------------------------------------------------- pipelines
+
+    def create_pipeline(
+        self,
+        space: str,
+        actor: Actor,
+        *,
+        name: str,
+        stages: list[dict[str, Any]],
+        case: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """First-class multi-stage flow: one work item per stage, chained so a stage
+        starts only when the stage before it is DONE. Done is the verification gate
+        (with a reviewer staffed, only the reviewer's verdict or the user gets there),
+        so the gate carries across every stage.
+
+        Stage entry: {title, criteria, assignee, description?}. Stage 0 is assigned
+        at creation; later stages stay open + unassigned and are assigned by
+        PIPELINE_ADVANCED when the previous stage reaches done."""
+        self._require(actor, {Role.USER, Role.LEAD}, "create_pipeline")
+        if not (name or "").strip():
+            raise BoardError("a pipeline needs a name")
+        if not isinstance(stages, list) or not stages:
+            raise BoardError("a pipeline needs at least one stage")
+        normalized: list[dict[str, str]] = []
+        for index, raw in enumerate(stages):
+            if not isinstance(raw, dict):
+                raise BoardError(f"stage {index + 1}: expected an object")
+            title = str(raw.get("title") or "").strip()
+            criteria = str(raw.get("criteria") or "").strip()
+            assignee = str(raw.get("assignee") or "").strip()
+            if not title:
+                raise BoardError(f"stage {index + 1}: title is required")
+            if not criteria:
+                raise BoardError(f"stage {index + 1}: criteria is required")
+            if not assignee:
+                raise BoardError(f"stage {index + 1}: assignee is required")
+            normalized.append(
+                {
+                    "title": title,
+                    "criteria": criteria,
+                    "assignee": assignee,
+                    "description": str(raw.get("description") or ""),
+                }
+            )
+        with self._lock:
+            item_ids: list[int] = []
+            for stage in normalized:
+                item = self.create_item(
+                    space,
+                    actor,
+                    title=stage["title"],
+                    criteria=stage["criteria"],
+                    description=stage["description"],
+                    case=case,
+                )
+                item_ids.append(int(item["id"]))
+            for src, dst in zip(item_ids, item_ids[1:]):
+                self.link(space, actor, src, "blocks", dst)
+            event = self.append_event(
+                space,
+                PIPELINE_CREATED,
+                actor,
+                case_id=case or None,
+                payload={
+                    "name": name.strip(),
+                    "stages": [
+                        {
+                            "item": item_ids[index],
+                            "title": stage["title"],
+                            "assignee": stage["assignee"],
+                        }
+                        for index, stage in enumerate(normalized)
+                    ],
+                },
+            )
+            self.assign(space, actor, item_ids[0], normalized[0]["assignee"])
+            return self.get_pipeline(space, int(event["seq"]))
+
+    def get_pipeline(self, space: str, pipeline_id: int) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM team_pipelines WHERE space = ? AND pipeline_id = ?",
+                (space, int(pipeline_id)),
+            ).fetchone()
+            if row is None:
+                raise BoardError(f"no pipeline #{pipeline_id} in space '{space}'")
+            return self._pipeline_view(space, row)
+
+    def list_pipelines(self, space: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM team_pipelines WHERE space = ? ORDER BY pipeline_id",
+                (space,),
+            ).fetchall()
+            return [self._pipeline_view(space, row) for row in rows]
+
+    def _pipeline_view(self, space: str, row: sqlite3.Row) -> dict[str, Any]:
+        # Derive status from the stage items' STATES (never store a second truth):
+        # done → every stage done; canceled → a stage was canceled (the chain
+        # halted); running → otherwise. `current` is the first stage not yet done.
+        stages_spec = json.loads(row["stages"] or "[]")
+        stages: list[dict[str, Any]] = []
+        for index, spec in enumerate(stages_spec):
+            item = None
+            try:
+                item = self._item(space, int(spec.get("item") or 0))
+            except (BoardError, TypeError, ValueError):
+                item = None
+            state = ItemState(item["state"]).value if item else "missing"
+            stages.append(
+                {
+                    "index": index,
+                    "item": spec.get("item"),
+                    "title": spec.get("title") or (item["title"] if item else ""),
+                    "assignee": spec.get("assignee") or "",
+                    "state": state,
+                    "assigned_to": item["assignee"] if item else "",
+                }
+            )
+        if any(stage["state"] == ItemState.CANCELED.value for stage in stages):
+            status = "canceled"
+        elif stages and all(
+            stage["state"] == ItemState.DONE.value for stage in stages
+        ):
+            status = "done"
+        else:
+            status = "running"
+        current = next(
+            (stage for stage in stages if stage["state"] != ItemState.DONE.value),
+            None,
+        )
+        return {
+            "pipeline_id": row["pipeline_id"],
+            "name": row["name"],
+            "status": status,
+            "current_stage": current["index"] if current else None,
+            "stages": stages,
+            "created_ts": row["created_ts"],
+        }
+
+    def _advance_pipeline(
+        self, space: str, done_item_id: int
+    ) -> Optional[dict[str, Any]]:
+        """A stage reached `done`: start the next stage by assigning it its declared
+        assignee and recording PIPELINE_ADVANCED (the assignee's feed delivers it as
+        the next wake). Returns None when the item is not a stage, is the last stage,
+        or the next stage was already taken or canceled by hand."""
+        stage_row = self._conn.execute(
+            "SELECT pipeline_id, stage_index FROM team_pipeline_stages"
+            " WHERE space = ? AND item_id = ?",
+            (space, done_item_id),
+        ).fetchone()
+        if stage_row is None:
+            return None
+        pipeline_row = self._conn.execute(
+            "SELECT * FROM team_pipelines WHERE space = ? AND pipeline_id = ?",
+            (space, stage_row["pipeline_id"]),
+        ).fetchone()
+        if pipeline_row is None:
+            return None
+        stages = json.loads(pipeline_row["stages"] or "[]")
+        next_index = int(stage_row["stage_index"]) + 1
+        if next_index >= len(stages):
+            return None
+        nxt = stages[next_index]
+        try:
+            item = self._item(space, int(nxt.get("item") or 0))
+        except (BoardError, TypeError, ValueError):
+            return None
+        if item["state"] != ItemState.OPEN.value or item["assignee"]:
+            return None  # already moved or assigned by hand — leave it alone
+        assignee = str(nxt.get("assignee") or "").strip()
+        if not assignee:
+            return None
+        event = self.append_event(
+            space,
+            PIPELINE_ADVANCED,
+            Actor(id=PIPELINE_ACTOR, role=Role.SYSTEM),
+            item_id=int(nxt["item"]),
+            case_id=item["case_id"] or None,
+            payload={
+                "pipeline_id": pipeline_row["pipeline_id"],
+                "name": pipeline_row["name"],
+                "stage": next_index,
+                "stages": len(stages),
+                "from_item": done_item_id,
+                "assignee": assignee,
+            },
+        )
+        if self.journal is not None and item["case_id"]:
+            self.journal.sync_assignment(
+                item["case_id"],
+                space=space,
+                item_id=int(nxt["item"]),
+                assignee=assignee,
+                previous="",
+            )
+        return event
+
     def comments(self, space: str, item_id: int) -> list[dict[str, Any]]:
         """Attributed comments on an item — standalone comments plus the notes
         carried on transitions (a `blocked` explanation lives with its event)."""
@@ -899,6 +1133,43 @@ class TeamStore:
                 "INSERT OR IGNORE INTO team_links (space, src, kind, dst)"
                 " VALUES (?, ?, ?, ?)",
                 (space, payload.get("src"), payload.get("kind"), payload.get("dst")),
+            )
+        elif kind == PIPELINE_CREATED:
+            # The pipeline id IS the event seq — stable across replay.
+            stages = payload.get("stages") or []
+            self._conn.execute(
+                "INSERT OR REPLACE INTO team_pipelines"
+                " (space, pipeline_id, name, stages, created_ts, created_seq)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    space,
+                    seq,
+                    payload.get("name") or "",
+                    json.dumps(stages),
+                    ts,
+                    seq,
+                ),
+            )
+            for index, stage in enumerate(stages):
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO team_pipeline_stages"
+                    " (space, item_id, pipeline_id, stage_index, assignee)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (
+                        space,
+                        int(stage.get("item") or 0),
+                        seq,
+                        index,
+                        str(stage.get("assignee") or ""),
+                    ),
+                )
+        elif kind == PIPELINE_ADVANCED:
+            # Advancing IS an assignment: the next stage's declared assignee takes
+            # it. Recorded as its own event so the chain says who started it and why.
+            self._conn.execute(
+                "UPDATE team_items SET assignee = ?, updated_seq = ?"
+                " WHERE space = ? AND id = ?",
+                (payload.get("assignee") or "", seq, space, item_id),
             )
         # Comment bodies and journal entries have no materialized state: their
         # projections read straight off the (indexed) log. Only the artifact
