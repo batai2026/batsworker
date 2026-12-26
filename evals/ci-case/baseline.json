@@ -1,0 +1,22 @@
+{
+  "session_id": "ci-case",
+  "captured_at": "2026-11-14T11:22:48",
+  "turns": [
+    {
+      "turn": 1,
+      "model": "stub:model",
+      "bytes": 2807,
+      "requests": 1,
+      "tool_calls": 0,
+      "tools": []
+    },
+    {
+      "turn": 2,
+      "model": "stub:model",
+      "bytes": 2912,
+      "requests": 1,
+      "tool_calls": 0,
+      "tools": []
+    }
+  ]
+}

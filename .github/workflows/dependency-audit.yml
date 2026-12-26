@@ -1,0 +1,409 @@
+# Dependency audit — advisory tracking for the four dependency sources.
+#
+# Why a separate workflow: the audit that produced osv-scanner.toml (2026-11-08)
+# found 94 advisories, of which only a handful are worth acting on. The point of
+# this job is to keep that from being re-discovered by hand every quarter, and to
+# stop NEW vulnerable dependencies from landing without anyone noticing.
+#
+# Three modes, and the split between them is the point:
+#   * pull_request — scans the base branch and the PR head, fails ONLY on
+#     vulnerabilities the PR adds.
+#   * push — same idea, but blocked against the commit being pushed from
+#     (`github.event.before`) instead of the base branch. Implemented in
+#     scripts/osv_delta.py; see the note below on why this is not a full scan.
+#     It still publishes the pushed tree's FULL results to code scanning, because
+#     code scanning replaces a ref's alert set wholesale: a job that only had the
+#     delta to upload would close the backlog alerts it was not asked about.
+#   * schedule / workflow_dispatch — full backlog scan, reported to the Security
+#     tab. Blocking: fail-on-vuln: true.
+#
+# Why push stopped being a full scan (2026-11-17). It went red twice in one day on
+# commits that had nothing to do with the finding, which is how a gate gets
+# ignored:
+#
+#   * RUSTSEC-2026-0543 (chrono, unmaintained). OSV re-published the record at
+#     10:15Z. The last green audit was 05:31Z (79f3a37, #32) and chrono was
+#     already in the lockfile then; the red runs (#36 at 12:12Z, #37 at 12:15Z)
+#     touched a CI matrix and a Node version.
+#   * GHSA-fc5q-39xc-vjpf (picomatch). The advisory became github_reviewed at
+#     15:56Z. `surfaces/gui/package-lock.json` was on exactly the same three
+#     picomatch versions (4.0.4, 4.0.7, 4.0.7) at the last green run and at the
+#     red one; #40 changed two cargo command lines.
+#
+# Both findings are real and both were handled (a dated acceptance each, after
+# checking there is no released fix to upgrade to -- picomatch 4.0.7 IS the newest
+# published version). Neither is a thing the pushing author changed. So the push
+# gate now asks the only question an author can act on: did MY commit introduce
+# this? Advisory drift against unchanged code still blocks, but on the scheduled
+# run, off the PR path, for whoever is on audit duty -- not on a random docs commit.
+#
+#     What "drained" means here, measured rather than assumed. On the parent
+#     commit (rustix 1.1.4) the scan reports 21 rows across 13 packages; the
+#     accept-list covers 20 of them and RUSTSEC-2026-0486 is the one gap, which is
+#     exactly why this commit is stacked on the rustix upgrade. After that bump:
+#     20 rows across 12 packages, all accepted, 0 reported-but-unaccepted and 0
+#     accepted-but-unmatched.
+#
+#     Counting convention matters when quoting this, so: osv-scanner's table
+#     summary says "13 packages affected by 19 known vulnerabilities" for the
+#     same tree where --format=json returns 21 entries. The table collapses
+#     aliases (the zip pair GHSA-q7v9-x93c-xqv3 / RUSTSEC-2026-0429 counts once);
+#     the JSON counts one entry per listed row. The 21 / 20 figures here are the
+#     JSON convention, because that is what the accept-list rows are matched
+#     against.
+#
+#     The scanner prints "unused ignores" for 2 rows, and that warning is worth
+#     understanding before anyone treats it as a hole: either ID of an alias pair
+#     suppresses BOTH listings (tested: a config with only RUSTSEC-2026-0429 also
+#     removes the GHSA-q7v9 listing, and vice versa), so the second row of each
+#     pair is redundant rather than missing. Harmless, but the two extra rows can
+#     be deleted to silence the warning.
+#
+#     The one finding that was NOT accepted: RUSTSEC-2026-0486 on rustix 1.1.4.
+#     It landed after the 2026-11-08 audit and has a released patch, so it was
+#     upgraded (rustix 1.1.6 + xattr 1.7.0) instead of accepted. This branch is
+#     stacked on that upgrade and cannot go green without it -- merging the flag
+#     flip alone turns the first scheduled run red.
+#
+#     Two things about the accept-list that justify making the job blocking:
+#     it only holds unfixable debt (every real fix in it is a major owned by an
+#     upstream), and every row is dated. The expiry is checked, not assumed: a
+#     row dated in the past makes its finding reappear and the scan exit 1, so a
+#     lapsed acceptance turns this job red rather than rotting quietly.
+#
+#     Postscript on picomatch (2026-11-21): GitHub withdrew GHSA-fc5q-39xc-vjpf
+#     on 2026-11-18T15:38:56Z as "not a security issue". The dated acceptance was
+#     deleted rather than extended, and osv-scanner.toml now carries that history
+#     as a comment. Why this is worth knowing: the delta-vs-full split above was
+#     argued from that advisory, and it turned out the advisory itself was wrong.
+#     The split still holds -- an advisory database can gain *and lose* rows with
+#     no dependency change, which is exactly the drift an author cannot act on --
+#     but anyone re-reading this as "picomatch is a known risk" is reading a
+#     retracted finding.
+#
+# Note on rustix/xattr pairing, for whoever bumps these next: rustix 1.1.6 changed
+# what a zero-length xattr buffer means -- it used to ask the OS for the size, now
+# it returns nothing and the size comes from the new *_query functions. xattr
+# 1.6.1 does its size query with the old idiom (&mut []), so 1.6.1 + rustix 1.1.6
+# compiles and then reads any attribute over 4 KiB as empty. xattr 1.7.0 declares
+# rustix 1.1.6 and calls the *_query functions. Bump them together; nothing at
+# build time catches the bad pairing.
+#
+# Coverage note: the scanner reads these lockfiles here --
+# surfaces/gui/package-lock.json, surfaces/gui/src-tauri/Cargo.lock, stt/Cargo.lock and
+# uv.lock. The list is asserted by tests/test_audit_coverage_note.py against the tree, so a
+# lockfile appearing or disappearing cannot leave this note silently stale.
+#
+# Deliberately NOT restated here: per-file package counts. This note used to carry four,
+# and all four were wrong -- two higher than the scan reports, two lower (F-ae857453).
+# Nothing caught it, because their only consumer was a human reader. Coverage never
+# depended on them either: the job scans `-r ./`, so the set audited is whatever the tree
+# holds. Take counts from the scan output if you need them; do not keep a second copy here.
+#
+# requirements-build.lock and requirements-dev.lock are not read, and that is not a
+# coverage gap. osv-scanner's Python path keys on the filename (`requirements*.txt`), so
+# the `.lock` suffix keeps both exports out of discovery -- confirmed against the sources
+# reported by a `-r ./` scan, not assumed. They are `uv export`s of uv.lock (the build and
+# dev extras), so a pinned package's advisory still surfaces through uv.lock; the two
+# caveats that leaves are enumerated in SECURITY.md ("Not covered, three ways").
+
+name: Dependency audit
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+  schedule:
+    # Daily, 03:00 UTC. Was weekly (Mondays) until 2026-11-28. The reason to move
+    # it is already in this file: push stopped being a full scan on 2026-11-17, so
+    # advisory drift -- a record OSV re-publishes or newly marks reviewed, against
+    # code nobody touched -- is only ever caught by this trigger. At weekly cadence
+    # that drift had up to seven days to sit unnoticed, and the one run that found
+    # it was the only signal for the entire week. Daily cuts the ceiling to one day
+    # and asks nothing new of the person on audit duty: the job passes or fails on
+    # its own, and a lapsed acceptance still hard-fails here (fail-on-vuln: true)
+    # instead of waiting for the next Monday.
+    #
+    # GitHub Actions cron is UTC and does not follow DST; a few hours of drift is
+    # fine, the point is the ceiling, not the clock face.
+    - cron: "0 3 * * *"   # daily 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write   # upload SARIF to the Security > Code scanning tab
+
+jobs:
+  new-vulnerabilities:
+    if: github.event_name == 'pull_request'
+    # intranet: google/osv-scanner-action is unreachable; scripts/osv_scan.py
+    # reproduces its JSON + suppression semantics against the osv.dev API.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Scan the base tree
+        continue-on-error: true
+        run: |-
+          BASE_SHA="$(git merge-base origin/main HEAD)"
+          echo "Base tree: $(git rev-parse --short "$BASE_SHA")"
+          git checkout -f "$BASE_SHA"
+          python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output base-results.json .
+      - name: Scan the pushed tree
+        continue-on-error: true
+        run: |-
+          git checkout -f "$GITHUB_SHA"
+          python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output head-results.json .
+      - name: "Block only on findings this PR introduces"
+        run: python3 scripts/osv_delta.py --base base-results.json --head head-results.json
+
+  # The osv-scanner jobs around this one answer "is anything unaccepted?". This
+  # job asks the opposite question, which nothing used to ask: "is anything
+  # accepted that no longer needs to be?".
+  #
+  # Both directions matter. On 2026-11-18 thirteen of twenty entries were dead --
+  # six zip rows pinned past their fix, five unic-* rows whose parent had moved,
+  # two quick-xml rows fixed by an upgrade. Nothing reported any of them.
+  # osv-scanner prints "unused ignores" only for an id it saw and could not match
+  # to a package, so it was silent on all thirteen: the ids still existed, they
+  # just no longer described this tree. A dead suppression is not neutral -- it
+  # hides any FUTURE finding for its crate, which is how the zip rows would have
+  # swallowed a regression in a path that IS reachable on Windows.
+  #
+  # No osv-scanner here, no network, no token: it reads the lockfiles and
+  # osv-scanner.toml and compares against the fixed-version list in
+  # scripts/check_suppressions.py. That keeps it fast enough to run on every
+  # event rather than only on audit day, which is the point -- a dead entry
+  # should surface on the commit that killed it.
+  #
+  # It also fails on an id the map does not know (UNMAPPED). That replaces a
+  # manual discovery: the original 2026-11-18 task counted 21 entries when there
+  # were 20, because one "match" was the literal [[IgnoredVulns]] string inside
+  # this file's own header comment.
+  suppression-register:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+
+      - name: Setup Python 3.12 (intranet build)
+        run: bash scripts/ci_setup_python.sh 3.12
+
+      # Stdlib-only, like osv_delta.py: tomllib ships in 3.11+, and the 3.10
+      # floor in pyproject.toml is handled by a tomli fallback inside the script.
+      - name: "Fail on suppressions the dependency graph has outgrown, or expiring soon"
+        run: python scripts/check_suppressions.py --check-expiry 30
+
+      # The branch-protection document is the only description of the merge gate,
+      # and on 2026-11-18 it began describing a `strict: true` gate that the remote
+      # did not have. Nothing failed. This step is the something: it derives which
+      # checks can report on a pull request from the workflow YAML and fails when
+      # the document and the workflows disagree, in either direction.
+      #
+      # Needs PyYAML, so it installs the same locked dev set the other Python jobs
+      # use -- a floating `pip install pyyaml` would re-resolve on every run and is
+      # the pattern ci.yml explicitly rejects for mypy.
+      #
+      # Only the offline arm runs here. `--live` needs a token with admin scope to
+      # read protection back, which GITHUB_TOKEN in a read-only job does not have;
+      # it stays a deliberate local check (`check_branch_protection.py --live`).
+      - name: Install (for the branch-protection check)
+        run: |
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          python -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
+          pip install --retries 8 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements-dev.lock
+
+      - name: "The branch-protection doc must match what the workflows can report"
+        run: python scripts/check_branch_protection.py --offline
+
+      - name: "The expiry register must match the config it describes"
+        run: |
+          python scripts/check_suppressions.py --markdown docs/dependency-risk-register.md
+          if ! git diff --quiet -- docs/dependency-risk-register.md; then
+            echo "::error file=docs/dependency-risk-register.md,line=1::The register is stale. Regenerate it with: python scripts/check_suppressions.py --markdown docs/dependency-risk-register.md"
+            git diff -- docs/dependency-risk-register.md
+            exit 1
+          fi
+
+      - name: "Print the expiry calendar"
+        run: python scripts/check_suppressions.py
+
+  push-delta:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+
+      # Scan the tree being pushed FROM, then the tree being pushed TO, with the
+      # same scanner and the same OSV data. Scanning both sides live is what makes
+      # a freshly published advisory cancel out instead of turning the push red:
+      # if OSV learned something new today, both scans see it. Committing a
+      # baseline file instead would go stale exactly when OSV moves, which is the
+      # bug this job exists to remove. Keep this shape in sync with
+      # osv-scanner-reusable-pr.yml, which does the same two-scan dance.
+      - name: "Check out the commit being pushed from"
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "::error::No base commit in the push event, so there is nothing to diff against."
+            echo "This happens on the first push to a new branch. Re-run the workflow manually"
+            echo "(workflow_dispatch) for a full backlog scan instead."
+            exit 1
+          fi
+          git checkout -f "$BASE_SHA"
+          echo "Base tree: $(git rev-parse --short HEAD)"
+
+      - name: "Scan the base tree"
+        # intranet: google/osv-scanner-action is unreachable; scripts/osv_scan.py
+        # emits the same JSON shape (and honours osv-scanner.toml suppressions).
+        continue-on-error: true
+        run: python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output base-results.json .
+
+      - name: "Check out the pushed tree"
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          git checkout -f "$HEAD_SHA"
+          echo "Head tree: $(git rev-parse --short HEAD)"
+
+      - name: "Scan the pushed tree"
+        continue-on-error: true
+        run: python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output head-results.json .
+
+      - name: Setup Python 3.12 (intranet build)
+        run: bash scripts/ci_setup_python.sh 3.12
+
+      # The script is stdlib-only on purpose: no install step, nothing for a
+      # compromised registry to serve. It exits 1 on a finding the base tree did
+      # not have, and 2 when either scan result is unusable.
+      - name: "Block only on findings this push introduces"
+        run: python scripts/osv_delta.py --base base-results.json --head head-results.json
+
+  # Code scanning is a second consumer, separate from the gate above, and it needs
+  # the pushed TREE's whole result set -- not the delta.
+  #
+  # Why this is a separate job calling the official reusable workflow rather than
+  # four more steps inside push-delta: code scanning replaces a ref's alert set
+  # wholesale on each upload. Uploading only the delta would tell it that every
+  # backlog finding this push did not introduce had been fixed, and it would close
+  # those alerts. Hand-rolling the SARIF was the other option and was rejected --
+  # osv-scanner can emit --format=sarif natively, but its rule ids would not match
+  # the reporter-generated SARIF that pull_request and full-backlog upload, and the
+  # existing alerts would be re-opened under new ids. The reusable workflow keeps
+  # the ids identical across all three triggers.
+  #
+  # Deliberately NOT gating: fail-on-vuln is false. Blocking is push-delta's job,
+  # and failing here would re-block the push on exactly the backlog findings that
+  # the delta split exists to leave alone.
+  code-scanning:
+    if: github.event_name == 'push'
+    # intranet: google/osv-scanner-action's reusable workflow is unreachable and
+    # there is no GitHub code-scanning tab on Gitea. Same non-gating semantics:
+    # full scan for the record, never blocks (blocking belongs to push-delta).
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Full scan (non-gating, for the record)
+        run: python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output backlog-results.json .
+      - name: Report backlog
+        run: |-
+          python3 - <<'EOF'
+          import json
+          try:
+              d = json.load(open('backlog-results.json'))
+          except FileNotFoundError:
+              print('no scan results'); raise SystemExit(0)
+          n = sum(len(p['vulnerabilities']) for r in d['results'] for p in r['packages'])
+          print(f'[deps] {n} unignored backlog finding(s) (non-gating)')
+          for r in d['results']:
+              for p in r['packages']:
+                  for v in p['vulnerabilities']:
+                      print(f"  {r['source']['path']}: {p['package']['name']}@{p['package']['version']} {v['id']}")
+          EOF
+
+  full-backlog:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # intranet replacement of the reusable workflow. Blocking semantics kept
+    # (fail-on-vuln: true): a finding on unchanged code shows up here, on its own
+    # daily schedule, and every expired acceptance turns this job red.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Full backlog scan (blocking)
+        run: |-
+          python3 scripts/osv_scan.py --config osv-scanner.toml --recursive --output backlog-results.json .
+          python3 - <<'EOF'
+          import json, sys
+          d = json.load(open('backlog-results.json'))
+          n = sum(len(p['vulnerabilities']) for r in d['results'] for p in r['packages'])
+          print(f'[deps] {n} unignored finding(s)')
+          for r in d['results']:
+              for p in r['packages']:
+                  for v in p['vulnerabilities']:
+                      print(f"  {r['source']['path']}: {p['package']['name']}@{p['package']['version']} {v['id']}")
+          if n:
+              print('::error::unaccepted vulnerabilities in backlog; renew or fix suppressions in osv-scanner.toml')
+              sys.exit(1)
+          EOF
+
+  # Everything above audits dependencies. This one audits the thing those
+  # dependencies get shipped in, because that is what a user actually installs
+  # and what the updater actually reads.
+  release-pointer:
+    # Schedule and manual only. It reads remote state a pull request cannot
+    # change, so it can never be a required check -- a PR would go pending
+    # forever waiting for a run it does not trigger (same reasoning spelled out
+    # in rust-cold.yml). The drift it catches is created by a human pressing
+    # Publish, which no build-time gate can observe.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+
+      - name: Setup Python 3.12 (intranet build)
+        run: bash scripts/ci_setup_python.sh 3.12
+
+      # On 2026-12-02 v1.0.7 was published normally -- draft false, prerelease
+      # false, 14 assets, a correct body -- and `/releases/latest` still
+      # resolved to v1.0.5. The cause was the "Set as the latest release"
+      # checkbox, left unchecked while publishing the draft by hand
+      # (release.yml:8-9 says "review, then publish by hand").
+      # softprops/action-gh-release had already run hours earlier, so its
+      # `make_latest` input could not apply retroactively.
+      #
+      # Consequence: every installed 1.0.5 client polled latest.json, got
+      # `"version": "1.0.5"`, and was correctly told it was up to date. A
+      # release nobody receives, with no failing check anywhere.
+      #
+      # The script compares the release GitHub should consider latest against
+      # what the endpoint actually serves, including each platform URL in
+      # latest.json. Stdlib only -- no install step.
+      - name: "The updater must point at the newest published release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/check_latest_release.py --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,205 @@
+# OSV-Scanner suppressions — accepted dependency risk, with deadlines.
+#
+# POLICY
+#   * Only genuinely UNFIXABLE advisories belong in this file. Anything with a
+#     released fix gets upgraded, not listed here.
+#   * Every entry carries an `effectiveUntil` date. When it passes, the finding
+#     reappears in CI: the acceptance is debt with a due date, not silence.
+#     KEY NAME: osv-scanner v2 accepts `effectiveUntil` on [[IgnoredVulns]] — since
+#     2.7.1, which still honours `ignoreUntil` as a fallback. `ignoreUntil` is the
+#     deprecated spelling and 2.7.1 warns on every scan:
+#         warning: osv-scanner.toml has at least one ignore entry using
+#         'ignoreUntil' which has been deprecated in favor of 'effectiveUntil'
+#     This file used `ignoreUntil` until 2026-11-16; migrated to `effectiveUntil`
+#     because 2.7.0 does NOT know that key. VERSION COUPLING: the scanner that
+#     reads this file must be >= 2.7.1. Under 2.7.0, `effectiveUntil` is an unknown
+#     key, the loader rejects the whole file ("unknown keys in config file") and
+#     the scan exits 127 — every acceptance silently stops applying. That is why
+#     .github/workflows/dependency-audit.yml pins osv-scanner-action v2.7.1
+#     (32d3cd48) in the same commit; do not downgrade one without the other.
+#     The loader IS strict about unknown keys, but only for a key it does not
+#     recognise at all. Both spellings above are recognised by 2.7.1; a typo is not.
+#   * ONE entry per advisory. osv-scanner emits one record per OSV id and
+#     expands suppression through `aliases`, so listing both the GHSA and the
+#     RUSTSEC id of a single advisory silences it twice and makes the second
+#     entry report as an "unused ignore". Entries below use the id the scanner
+#     actually emits, once each.
+#   * Every entry explains WHY it is safe here — the code path, not the CVSS.
+#
+# This file is passed explicitly (`--config=osv-scanner.toml`) because
+# osv-scanner.toml does not propagate into subdirectories, and our lockfiles
+# live in surfaces/gui/ and stt/.
+#
+# ---------------------------------------------------------------------------
+# AUDIT 2026-11-18 (second pass) — 20 entries in, 7 out. 13 deleted.
+#
+# The previous header claimed "18 entries ... cannot be fixed by a version bump"
+# and "none of them is reachable from this codebase". Both were wrong. This pass
+# re-derived every row from the RustSec advisory files and the versions the two
+# lockfiles actually pin (surfaces/gui/src-tauri/Cargo.lock, stt/Cargo.lock):
+# 13 of the 20 were suppressing nothing and are deleted.
+#
+#   * 6 zip rows (GHSA-m665-v7pm-7grj, GHSA-q7v9-x93c-xqv3, GHSA-8hxf-qr8p-62x4,
+#     RUSTSEC-2026-0367/0368/0369). Each said "the fix needs zip 9.x, a major owned
+#     by the plugin". The plugin moved: tauri-plugin-updater 2.14.1 enables its
+#     `zip` feature and the lock pins zip 9.6.0, at or past `patched >= 9.0.0`
+#     (and >= 9.0.5 for m665). They described a state that no longer exists.
+#     NOTE this one IS a live code path — the updater decompresses update packages
+#     on Windows (`zip` edge is target=cfg(target_os="windows")) — it is just
+#     already fixed. Deleting the suppression is what makes CI say so.
+#   * 5 unic-* rows (RUSTSEC-2025-0075/0080/0081/0098/0100). Each said "transitive
+#     via idna". idna is 1.1.0 now and no longer pulls them: `unic-` occurs zero
+#     times in either lockfile, the Windows resolve graph has none of the five, and
+#     `cargo tree -i unic-char-range` fails with "did not match any packages".
+#     The `.fingerprint` dirs for them are leftovers from 2026-11-14, before the
+#     bump — stale build output, not evidence they still build.
+#   * 2 quick-xml rows (RUSTSEC-2026-0194/0195). These were the only ones this
+#     file's policy condemned outright. They said a fix meant "a breaking 0.x bump
+#     inside Tauri's tree"; in fact quick-xml's ONLY parent is plist, and plist
+#     1.10.4 requires quick-xml ^0.42.0. Bumping plist 1.9.0 -> 1.10.4 (PR #48)
+#     moves quick-xml 0.39.4 -> 0.42.0, past `patched >= 0.41.0`. THIS DELETE IS
+#     ONLY TRUE ONCE #48 IS ON main — if #48 is reverted, these two must come back.
+#
+# HOW "compiled" WAS DETERMINED. The resolve graph in `cargo metadata` lists
+# optional edges that were never enabled, so it cannot answer "does this ship".
+# Build artefacts can: cargo writes a fingerprint dir and an rlib per crate it
+# compiles. Filtering the graph to the platform we ship
+# (`--filter-platform x86_64-pc-windows-msvc`, 320 packages) and checking
+# target/debug/.fingerprint: plist, quick-xml, zip, serde_with, idna and
+# tauri-plugin-updater are COMPILED; chrono, glib, gtk, zbus, zvariant,
+# zbus_names, zvariant_derive and proc-macro-error have no fingerprint and no
+# rlib. chrono is listed as a package only because serde_with declares it
+# optionally; serde_with's enabled features here are {alloc, default, macros,
+# std}, with no chrono_0_4.
+#
+# PLATFORMS WE SHIP. .github/workflows/release.yml builds macos-latest,
+# macos-15-intel and windows-latest. There is no Linux artefact. So a crate that
+# only exists behind Tauri's GTK/D-Bus layer is never linked into anything a user
+# installs, even though the Linux CI job does compile it.
+#
+# The 7 that remain are all "no fixed version exists" (5 unmaintained notices and
+# 2 crates whose fix is not published yet) — not "too expensive to fix".
+#
+# HOW THE ROT WAS FOUND, AND HOW IT WILL BE FOUND NEXT TIME. This pass was manual:
+# read every advisory file, resolve every pin, delete what had gone dead. That is
+# not repeatable on a schedule, so it is now a check:
+#
+#     python scripts/check_suppressions.py            # fails on dead/unmapped rows
+#     python scripts/check_suppressions.py --markdown \
+#         docs/dependency-risk-register.md            # due dates, soonest first
+#
+# It runs in .github/workflows/dependency-audit.yml on every push and PR, and in
+# tests/test_suppressions.py. Two things it enforces that osv-scanner cannot:
+#   * a row whose package is absent from every lockfile, or pinned AT/PAST the
+#     advisory's fixed version, is DEAD — it suppresses nothing and covers any
+#     future finding for that crate. All 13 rows removed above were dead this way,
+#     and the scanner reported none of them, because each id still existed.
+#   * a row whose id maps to no package is UNMAPPED. (The 2026-11-18 task counted
+#     21 entries when there were 20 for exactly this kind of reason: one "match"
+#     was the literal [[IgnoredVulns]] string in a comment above.)
+#
+# The id -> package map is in scripts/check_suppressions.py, NOT here, and that is
+# forced rather than chosen: osv-scanner 2.7.1 rejects unknown keys, so adding
+# `package = "..."` to an entry below makes the loader refuse the whole file
+# ("unknown keys in config file: IgnoredVulns.package", exit 127) and every
+# acceptance silently stops applying. Verified against 2.7.1 on 2026-11-18.
+# Consequence: a NEW entry here needs a matching row in that map, or CI fails.
+# ---------------------------------------------------------------------------
+
+# --- not compiled into any released artefact ---
+
+# GHSA-wrw7-89jp-8q8g (glib) and RUSTSEC-2024-0370 (proc-macro-error) were removed
+# 2026-12-08 along with the tauri 2.13 upgrade, which is exactly the upstream
+# "gtk-rs move" their reasons were waiting for: tauri 2.13 pulls glib 0.22.x so
+# the advisory (patched >= 0.20.0) no longer applies, and glib-macros 0.22 /
+# gtk3-macros 0.19 no longer use proc-macro-error at all.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+# Published 2026-09-14 but only surfaced here on 2026-11-17, when OSV's copy of the
+# advisory was modified (modified=2026-11-17T10:15:02Z). The lockfile already carried
+# chrono 0.4.45 at the last green run, so this is an advisory-database change, not a
+# dependency change: nothing in this PR touches a version.
+effectiveUntil = 2027-08-01
+reason = "chrono is unmaintained; every version is affected and no fixed version exists. Not compiled: the only declared edge is serde_with 3.21.0, where chrono is an OPTIONAL dependency behind the chrono_0_4 feature. Checked 2026-11-18 against build artefacts, not manifests: serde_with resolves to {alloc, default, macros, std} with no chrono_0_4, and target/debug has no chrono fingerprint and no libchrono rlib. It is in Cargo.lock; it is not in the binary."
+
+# --- compiled on Linux only (Tauri's GTK/D-Bus layer), not in a released artefact ---
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+effectiveUntil = 2027-08-01
+reason = "zvariant 5.12.0 is unmaintained. Reached only through Tauri's Linux D-Bus layer (zbus 5.16.0); no zbus/zvariant fingerprint exists in the windows build, and release.yml ships macOS + Windows only, so it is in no released artefact. The advisory reports no vulnerability and no fixed version exists — the fix is zbus migrating off it."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+effectiveUntil = 2027-08-01
+reason = "zbus_names 4.3.2 is unmaintained. Same Linux-only zbus path as RUSTSEC-2026-0370 and the same nature: not compiled for Windows, not in any released artefact, no vulnerability, no fixed version. Fix is upstream in zbus."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+effectiveUntil = 2027-08-01
+reason = "zvariant_derive 5.12.0 is unmaintained. Proc-macro sibling of zvariant, pulled by zvariant on the Linux D-Bus path; not in the windows build and not in any released artefact. No vulnerability and no fixed version. Fix is upstream in zbus/zvariant."
+
+# --- dev toolchain only (never in the bundle) ---
+#
+# GHSA-fc5q-39xc-vjpf (picomatch ReDoS, CVE-2026-112366) was accepted here from
+# 2026-11-17 to 2026-11-26 and is now DELETED, not re-dated. The advisory was
+# WITHDRAWN upstream on 2026-11-18T15:38:56Z ("not a security issue"; see
+# micromatch/picomatch#235) and OSV re-published it to say so. By then the entry
+# had already stopped doing anything: osv-scanner 2.7.1 reports withdrawn
+# advisories nowhere, so every scan printed "unused ignores:
+# GHSA-fc5q-39xc-vjpf" while `--config` filtered nothing.
+#
+# Do not re-add it on the strength of the advisory text alone -- check
+# `withdrawn` first (api.osv.dev/v1/vulns/<id>). That blind spot is why this had
+# to be found by reading the scanner's own "unused ignores" warning rather than
+# by the checker: until 2026-11-28 scripts/check_suppressions.py judged an entry
+# from ADVISORIES plus the lockfile, and picomatch 4.0.7 is still pinned with
+# fixed_at=None, so it called a re-added withdrawn entry "alive" and exited 0.
+# It now carries a `withdrawn` key on that ADVISORIES row and reports WITHDRAWN
+# (exit 1) -- verified counterfactually against the pre-fix script, which exits 0
+# on the same config. Anything else this comment says about a blind spot is
+# historical, not current.
+#
+# The two picomatch advisories still live at the time of writing
+# (GHSA-3v7f-55p6-f55p, GHSA-c2c7-rcm5-vvqj) are both patched at 4.0.4 and the
+# tree pins 4.0.7 through vite and vitest, so neither applies. A future
+# picomatch finding would be a new advisory with a new id and needs its own row
+# in check_suppressions.py, not this entry resurrected.
+
+# --- npm browser bundle (transitive) ---
+# Both entries added 2026-12-09 after RUSTSEC-2026-0649/0650 fix shipped (#124)
+# left exactly two findings in the lockfile. Both FIXED versions exist on the
+# registry but cannot legally enter this resolve graph: every parent pins an
+# older range. osv-scanner shows them as "can be fixed"; the acceptance is that
+# no legal upgrade exists, which the checker enforces as "alive" (pinned below
+# fixed).
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+# glob 7.2.3 (transitive via archiver-utils ^1 / rimraf ^3, the zip-archiver
+# chain). Advisory: absolute `ignore` pattern silently bypassed when root/cwd
+# path contains braces. Fixed only at glob 14.0.6, a major bump no parent in
+# this tree allows (archiver-utils pins ^1, rimraf ^3; both cap glob ^7).
+# Unreachable here: archiver CREATES zips from user-chosen directories -- no
+# untrusted root path, no absolute ignore patterns in app code; user-uploaded
+# zips go base64 to the Python sidecar (stageSkillUpload -> zipfile), never
+# through glob. Tracked as F-9e551e7d. Re-audit when a parent permits glob
+# >=14 or a backported minor fix appears.
+effectiveUntil = 2027-06-01
+reason = "glob 7.2.3 is pinned below the only fix, 14.0.6; every parent (archiver-utils ^1, rimraf ^3) caps glob ^7 so no legal upgrade exists. Unreachable: archiver only creates zips from trusted local dirs, and user-controlled zips go to the Python sidecar (zipfile), not glob."
+
+[[IgnoredVulns]]
+id = "GHSA-2756-j7rr-9464"
+# unzipper 0.10.14 (transitive via exceljs ^4.4.0).
+# Advisory: zip-slip arbitrary file write via sibling-prefix path validation
+# bypass (CVE-2026-59972, CVSS 8.1). Fixed at 0.12.4, but exceljs 4.4.0 (npm
+# latest) pins unzipper ^0.10.11 -- under caret-of-0.x that is >=0.10.11
+# <0.11.0, so 0.12.4 cannot enter. Unreachable here: exceljs is imported on
+# demand in RightRail.tsx only to EXPORT and preview xlsx -- unzipper
+# reads/writes exceljs's own in-memory xlsx container parts, never an
+# attacker-controlled archive; user zip uploads go base64 to the Python
+# sidecar (stageSkillUpload -> zipfile). Tracked as F-82406f86. Re-audit when
+# exceljs allows unzipper >=0.12 or drops it.
+effectiveUntil = 2027-06-01
+reason = "unzipper 0.10.14 is pinned below the only fix, 0.12.4; exceljs 4.4.0 (npm latest) requires ^0.10.11 (<0.11.0), so no legal upgrade exists. Unreachable: exceljs uses unzipper only on its own in-memory xlsx container, and user zip uploads go to the Python sidecar (zipfile), not unzipper."

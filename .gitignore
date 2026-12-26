@@ -1,0 +1,36 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+
+# Security-drill run artifacts, rebuilt by scripts/security_drill.py
+.drill-state/
+.drill-tmp/
+
+# Ad-hoc verification scratch: throwaway scripts and logs from manual checks.
+# Nothing here is source, and it must never be picked up by a `git add -A`.
+.tmp-verify/
+
+# Review reports are versioned as markdown; the HTML renders are build output.
+reports/*.html
+
+# Local secrets (live-smoke BYO keys) — never committed
+.env
+.claude/settings.local.json
+
+# Local installer cache
+dists/
+
+# GUI: installed deps and Playwright run artifacts (rebuilt by npm ci / npx playwright)
+node_modules/
+surfaces/gui/test-results/
+surfaces/gui/playwright-report/
+
+# Local eval run artifact (CI uploads its own copy as a workflow artifact)
+eval-report.json
+

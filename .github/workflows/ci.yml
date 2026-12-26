@@ -1,0 +1,440 @@
+# App CI — the coworker Python suite, the desktop shell and STT sidecar (Rust),
+# the GUI unit tests, and the hermetic Playwright e2e suite (mocked /v1 + WS; no
+# model or network needed).
+
+name: CI
+
+on: [push, pull_request]
+
+# Read-only token: CI runs third-party install code (`pip install -e .[dev]`,
+# `npm ci` postinstall scripts), none of which should be able to write to the
+# repository. An unset block inherits the repository default instead.
+permissions:
+  contents: read
+
+# Intranet: the runner image's container does NOT inherit HTTP(S)_PROXY from the
+# runner host (verified from act-runner job env). Every outbound step (pip, npm,
+# apt, curl for python-build-standalone / playwright) must go through the office
+# proxy or the firewall resets the connection. NO_PROXY keeps the internal Gitea
+# and localhost direct.
+env:
+  HTTP_PROXY: http://10.20.98.49:7890
+  HTTPS_PROXY: http://10.20.98.49:7890
+  NO_PROXY: gitea,localhost,127.0.0.1,192.168.100.121
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Setup Python 3.12 (intranet build)
+        run: bash scripts/ci_setup_python.sh 3.12
+      - name: Install ruff
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "ruff>=0.17.3"
+      - name: Ruff
+        run: ruff check coworker tests scripts
+      # The consistency check shells out to `uv`, so install it here (same job)
+      # rather than adding a third-party setup action. `uv` is a single binary
+      # from PyPI; pinning it via pip keeps this job's supply chain limited to
+      # actions that Dependabot already maintains.
+      - name: Install uv (for lockfile export checks)
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "uv>=0.5"
+      - name: Lockfiles carry artifact hashes
+        # F-c5e5c266: requirements-*.lock are exported from uv.lock and pip installs
+        # from them, so a --no-hashes export would silently drop artifact pinning.
+        # Structural check (hashes present on every distribution), not a recompute:
+        # verifying the hashes themselves is pip's job at install time.
+        run: python scripts/check_lock_hashes.py
+      - name: Lockfiles are current exports of uv.lock
+        # F-12b408df: requirements-*.lock are exported from uv.lock; Dependabot's
+        # uv entry now edits uv.lock, and this re-runs each lockfile's recorded
+        # export so a dependency bump that forgot the paired re-export turns red.
+        run: python scripts/check_lock_consistency.py
+
+  # Python type gate: a ratchet, not a zero-error threshold. tools/typecheck.py fails
+  # only when the error count grows or a currently-clean file acquires an error, so this
+  # job is green today and stays meaningful as the tree improves (see docs/type-checking.md).
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned by commit SHA, matching the rule the rest of the workflows follow
+      # (tags are mutable; Dependabot keeps these current).
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Setup Python 3.12 (intranet build)
+        run: bash scripts/ci_setup_python.sh 3.12
+      - name: Install
+        run: |
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          python -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
+          pip install --retries 8 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements-dev.lock
+          pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -e . --no-deps
+      # mypy comes from requirements-dev.lock (pinned, via the `dev` extra) rather than
+      # being installed loose: a floating mypy would re-resolve on every run, and a
+      # version that reports one extra error would turn this ratchet red without a
+      # single line of our code changing.
+      - name: mypy (ratchet)
+        run: python tools/typecheck.py
+
+  # Two interpreters, on purpose. `pytest` has always run on 3.12 — that stays, so the
+  # line the suite is verified against does not silently become a different one. 3.15 is
+  # added because Dockerfile builds `python:3.15-slim` and the published image is what
+  # users run: before this axis existed, "the image is 3.15" had no test evidence at all,
+  # only `docker build` succeeding. `pyproject.toml` still declares `requires-python
+  # >=3.10`, so 3.12 remains the useful lower-bound contrast rather than dead weight.
+  #
+  # 3.15 runs on Linux only. The Windows job (`pytest-windows`) is the slowest in the
+  # matrix and exists to catch platform-only failures, not interpreter-only ones; adding
+  # a second interpreter there would double the most expensive leg to re-test the same
+  # stdlib delta. `fail-fast: false` so a 3.15-only break still reports 3.12's verdict.
+  pytest:
+    name: pytest (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.15"]
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Setup Python ${{ matrix.python-version }} (intranet build)
+        run: bash scripts/ci_setup_python.sh ${{ matrix.python-version }}
+      - name: Install
+        run: |
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          python -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
+          pip install --retries 8 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements-dev.lock
+          pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -e . --no-deps
+      - name: Test
+        run: pytest tests -q --cov --cov-report=term
+      # AGENTS.md 11.2.1: the mutation runner is what proves a check has
+      # discriminating power, so the runner's own reverse-verification has to run
+      # too -- otherwise "7/7 mutations caught" is a number in a commit message.
+      # Linux 3.12 only: it takes ~75s and proves nothing about the interpreter.
+      - name: Verify the mutation runner catches its own mutants
+        if: matrix.python-version == '3.12'
+        run: python scripts/verify_mutation_harness.py --root .
+
+  # Windows: catch platform-only failures (time.tzset, UTF-8 decoding, PowerShell
+  # shell semantics) that the Linux CI can never see. The two known Windows failures
+  # were fixed in tests; keep this job blocking so they stay fixed.
+#  pytest-windows:
+#    runs-on: windows-latest
+#    steps:
+#      - name: Checkout (intranet Gitea)
+#        run: |-
+#          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+#          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+#      - name: Setup Python 3.12 (intranet build)
+#        run: bash scripts/ci_setup_python.sh 3.12
+#      - name: Install
+#        shell: pwsh
+#        run: |
+#          python -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
+#          pip install --retries 8 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements-dev.lock
+#          pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -e . --no-deps
+#      - name: Test
+#        shell: pwsh
+#        run: pytest tests -q --cov --cov-report=term
+
+#  # The image layout is a security boundary: a state dir inside /workspace hands the model
+#  # `secrets.json` and the sidecar token via unapproved `read_file`, and uid 0 turns a
+#  # tool-execution escape into host privilege. Nothing else builds the image -- docker.yml
+#  # runs on tags only -- so an unsafe Dockerfile could reach GHCR unexercised. Build it on
+#  # every PR and assert the boundary from inside the container.
+#  docker-image:
+#    runs-on: ubuntu-latest
+#    steps:
+#      - name: Checkout (intranet Gitea)
+#        run: |-
+#          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+#          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+#      - name: Build image
+#        run: docker build -t openworker:ci .
+#      - name: Container isolation self-check
+#        run: |
+#          docker run --rm \
+#            -v "${{ github.workspace }}/scripts/check_container_state_isolation.py:/check/check.py:ro" \
+#            --entrypoint python \
+#            openworker:ci /check/check.py
+
+#  # docker-image (注释保留): docker build 需要 pull python:3.15-slim，Docker Hub
+  # 在内网不可达（docker daemon 不走 HTTP 代理）。Dockerfile 构建 + 容器隔离自检
+  # 是重要门禁，待 Docker Hub 可达或配置镜像加速后恢复。
+  # Node 22, not 20: `pdfjs-dist@6` declares `engines.node >=22.13.0 || >=24` and
+#  # Node 20 went EOL in April 2026, so every GUI job here ran on an unsupported
+#  # runtime. The floor is 22.13 rather than 22.0 because that is the first 22.x
+#  # pdfjs accepts; `surfaces/gui/.npmrc` sets engine-strict so npm enforces the
+#  # same floor locally instead of only warning. Applied to all four Node jobs
+#  # (and the release build) so no leg can quietly drift back.
+  gui-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Verify Node (image-provided, >=22.13)
+        run: |-
+          node -v
+          node -e "const [mjr,mnr]=process.versions.node.split('.').map(Number); if ((mjr===22&&mnr<13)||mjr<22) throw new Error('node too old')"
+          npm config set registry https://registry.npmmirror.com
+      - name: npm ci
+        working-directory: surfaces/gui
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          npm ci
+      - name: i18n key check
+        run: python3 surfaces/gui/scripts/check_i18n.py
+      - name: Typecheck
+        working-directory: surfaces/gui
+        run: npx tsc --noEmit
+      - name: Unit tests
+        working-directory: surfaces/gui
+        run: npm test
+
+#  gui-unit-windows:
+#    runs-on: windows-latest
+#    steps:
+#      - name: Checkout (intranet Gitea)
+#        run: |-
+#          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+#          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+#      - name: Verify Node (image-provided, >=22.13)
+#        run: |-
+#          node -v
+#          node -e "const [mjr,mnr]=process.versions.node.split('.').map(Number); if ((mjr===22&&mnr<13)||mjr<22) throw new Error('node too old')"
+#          npm config set registry https://registry.npmmirror.com
+#      - name: npm ci
+#        working-directory: surfaces/gui
+#        shell: pwsh
+#        run: npm ci
+#      - name: i18n key check
+#        shell: pwsh
+#        run: python surfaces/gui/scripts/check_i18n.py
+#      - name: Typecheck
+#        working-directory: surfaces/gui
+#        shell: pwsh
+#        run: npx tsc --noEmit
+#      - name: Unit tests
+#        working-directory: surfaces/gui
+#        shell: pwsh
+#        run: npm test
+
+  gui-e2e:
+    runs-on: ubuntu-latest
+    # Intranet adaptation: Chromium/FFmpeg/headless-shell come from the npmmirror
+    # mirror's CDN (cdn.npmmirror.com). The default cdn.playwright.dev is reachable
+    # through the proxy but stalls at ~30 KiB/s (a 199 MiB download never finished
+    # in 3h); the mirror CDN saturates the link (~10 MiB/s). The host below makes
+    # playwright fetch ${HOST}/builds/cft/... which the mirror carries.
+    env:
+      PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.npmmirror.com/binaries/playwright
+      PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: 120000
+    steps:
+      - name: Checkout (intranet Gitea)
+        run: |-
+          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+      - name: Verify Node (image-provided, >=22.13)
+        run: |-
+          node -v
+          node -e "const [mjr,mnr]=process.versions.node.split('.').map(Number); if ((mjr===22&&mnr<13)||mjr<22) throw new Error('node too old')"
+          npm config set registry https://registry.npmmirror.com
+      - name: npm ci
+        working-directory: surfaces/gui
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          npm ci
+      - name: Install browser system deps (apt via aliyun mirror + proxy)
+        # The runner image does NOT carry Chromium's shared libs: headless-shell
+        # fails with 'error while loading shared libraries: libnspr4.so'. Playwright's
+        # --with-deps is avoided (a blanket sweep is slow and brittle here); the exact
+        # missing set, listed explicitly, is what the image needs. The proxy comes
+        # from the runner config (HTTP_PROXY/HTTPS_PROXY env).
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          # archive.ubuntu.com/security.ubuntu.com 直连会被外层出口 TCP 截断
+          # （大索引/.deb 下载 Hash Sum mismatch / Connection reset）。
+          # 改用内网代理可达的 aliyun 镜像：稳定且快（~175KB/s，代理直连 aliyun）。
+          sed -i -e 's#//archive.ubuntu.com#//mirrors.aliyun.com#' -e 's#//security.ubuntu.com#//mirrors.aliyun.com#' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || \
+            sed -i -e 's#//archive.ubuntu.com#//mirrors.aliyun.com#' -e 's#//security.ubuntu.com#//mirrors.aliyun.com#' /etc/apt/sources.list 2>/dev/null || true
+          apt-get update -o Acquire::http::Proxy="$HTTP_PROXY" -o Acquire::https::Proxy="$HTTPS_PROXY"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::http::Proxy="$HTTP_PROXY" -o Acquire::https::Proxy="$HTTPS_PROXY" \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libatspi2.0-0 libasound2t64
+      - name: Install Playwright browsers
+        working-directory: surfaces/gui
+        run: |-
+          export HTTP_PROXY="${HTTP_PROXY:-http://10.20.98.49:7890}"
+          export HTTPS_PROXY="${HTTPS_PROXY:-http://10.20.98.49:7890}"
+          export NO_PROXY="${NO_PROXY:-gitea,localhost,127.0.0.1,192.168.100.121}"
+          export http_proxy="${http_proxy:-$HTTP_PROXY}"
+          export https_proxy="${https_proxy:-$HTTPS_PROXY}"
+          export no_proxy="${no_proxy:-$NO_PROXY}"
+          npx playwright install chromium
+      - name: e2e
+        working-directory: surfaces/gui
+        run: npm run e2e
+
+  # Rust: neither the desktop shell nor `stt/` had any CI coverage, so two classes
+  # of breakage could only be found by a human running cargo locally -- a
+  # feature/config mismatch (e.g. `protocol-asset` without `assetProtocol`, which
+  # tauri-build rejects) and a type error inside a `#[cfg(windows)]` block, which
+  # no other job compiles.
+  #
+  # The SPA is bundled as a resource, and tauri-build hard-fails when `../dist` is
+  # missing, so the frontend is built first. That also lets the last step assert
+  # the copied layout: a `dist/**/*` resource glob flattens `assets/` into the
+  # dist root, which leaves index.html pointing at files that are not there.
+#  rust:
+#    runs-on: windows-latest
+#    steps:
+#      - name: Checkout (intranet Gitea)
+#        run: |-
+#          git clone -q http://192.168.100.121:3030/batsoft/operworker.git .
+#          git checkout "$GITHUB_REF_NAME" 2>/dev/null || git checkout main
+#      - name: Verify Node (image-provided, >=22.13)
+#        run: |-
+#          node -v
+#          node -e "const [mjr,mnr]=process.versions.node.split('.').map(Number); if ((mjr===22&&mnr<13)||mjr<22) throw new Error('node too old')"
+#          npm config set registry https://registry.npmmirror.com
+#      - name: Build the SPA that gets bundled
+#        working-directory: surfaces/gui
+#        shell: pwsh
+#        run: |
+#          npm ci
+#          npm run build
+#      # Every action in this file is pinned by commit SHA (same rule as release.yml);
+#      # Dependabot moves the pins weekly and keeps the `# vN` comment in sync.
+#      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+#        with:
+#          components: clippy
+#      - name: Toolchain fingerprint (cache-key salt)
+#        # rust-cache's key is rustc version + Cargo.lock hash + `Windows_NT-x64` -- it
+#        # cannot tell which runner image wrote a cache. But `target/` carries
+#        # whisper-rs-sys's CMake build directory, which hardcodes the generator name
+#        # and absolute MSVC paths. When GitHub rolls the image, that tree is restored
+#        # onto a toolchain it no longer describes, and CMake fails. Both observed
+#        # shapes are in F-ed599eee:
+#        #   * "Does not match the generator used previously: Visual Studio 18 2026"
+#        #     (job 135289948429) -- a cache written on the VS18 image, restored on the
+#        #     VS17 image after windows-latest was pinned to windows-2022;
+#        #   * "The CMAKE_ASM_COMPILER: .../MSVC/14.51.36231/... is not a full path to
+#        #     an existing compiler tool" (job 135207754129) -- the cached
+#        #     CMakeCache.txt pinned cl.exe to toolset 14.51.36231, while that same log's
+#        #     own C/CXX compiler checks resolve 14.52.37025: the cache described a
+#        #     toolset the image no longer ships.
+#        # A cold build of the same commit was green in 3m27s (job 135267771803), which
+#        # is what a salted key reproduces after an image roll. Note the two failures
+#        # restored one identical key (v0-rust-rust-Windows_NT-x64-ea627442-2cbcca30,
+#        # `full match: true`). Salting with the installed toolset turns an image roll
+#        # into a cold build instead of a broken one.
+#        id: toolchain
+#        shell: pwsh
+#        run: |
+#          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+#          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+#          $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+#          if (-not $vsRoot) { throw "vswhere found no installation with the VC++ x64 toolset" }
+#          $vsRoot = $vsRoot.Trim()
+#          $msvc = Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory | Sort-Object Name | Select-Object -Last 1
+#          if (-not $msvc) { throw "no MSVC toolset under $vsRoot\VC\Tools\MSVC" }
+#          # The version directory ('2022' vs '18') drives which generator CMake picks;
+#          # the toolset version drives the cl.exe path baked into the cache. Note the
+#          # *leaf* is the edition (Enterprise/BuildTools), which is the same on both
+#          # images, so the version has to be read from the parent directory.
+#          $vsVersion = Split-Path (Split-Path $vsRoot -Parent) -Leaf
+#          $fp = "vs$vsVersion-msvc$($msvc.Name)"
+#          "Computed toolchain fingerprint: $fp"
+#          "fp=$fp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+#      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+#        with:
+#          key: ${{ steps.toolchain.outputs.fp }}
+#          workspaces: |
+#            surfaces/gui/src-tauri
+#            stt
+#      - name: Locate libclang (whisper-rs bindgen)
+#        # Both windows-2022 and windows-latest ship LLVM already; install only when it
+#        # is absent so the job does not depend on an image detail that can change.
+#        shell: pwsh
+#        run: |
+#          $llvm = "C:\Program Files\LLVM\bin"
+#          if (-not (Test-Path (Join-Path $llvm "libclang.dll"))) {
+#            choco install llvm -y --no-progress
+#          }
+#          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+#      # `--locked` is load-bearing, not style. Without it cargo silently rewrites
+#      # Cargo.lock inside the runner and compiles whatever the manifests resolve
+#      # to, so a committed lock that has drifted from its manifest passes here and
+#      # is only ever noticed by osv-scanner -- which audits the committed file and
+#      # was therefore scoring versions no build produced. Broken in #39; this flag
+#      # makes the next drift fail the step that should have caught it.
+#      - name: Clippy
+#        working-directory: surfaces/gui/src-tauri
+#        shell: pwsh
+#        run: cargo clippy --locked --all-targets -- -D warnings
+#      - name: Assert the bundled SPA keeps its layout
+#        shell: pwsh
+#        run: |
+#          # `cargo clippy` compiles but never stages `bundle.resources`, so
+#          # `target/debug/dist` is a side effect of `tauri build` / `tauri dev` only.
+#          # Asserting on it here tested a build this job does not run (it went red on
+#          # every run since the guard was added). Assert on the source the bundle copies
+#          # from, plus the mapping that puts it next to the executable.
+#          if (-not (Test-Path surfaces/gui/dist/index.html)) {
+#            throw "missing surfaces/gui/dist/index.html — the SPA build produced no entry point"
+#          }
+#          if (-not (Test-Path surfaces/gui/dist/assets)) {
+#            throw "missing surfaces/gui/dist/assets — the SPA build produced no asset dir"
+#          }
+#          node -e "const c=require('./surfaces/gui/src-tauri/tauri.conf.json'); const r=(c.bundle&&c.bundle.resources)||{}; if(r['../dist']!=='dist'){console.error('bundle.resources must map ../dist -> dist, got '+JSON.stringify(r)); process.exit(1)}"
+#      - name: Test the STT sidecar
+#        shell: pwsh
+#        run: cargo test --locked --manifest-path stt/Cargo.toml

@@ -1,0 +1,269 @@
+# Desktop release builds — macOS (.dmg, arm64 + Intel) and Windows (.msi + NSIS .exe).
+#
+# CI calls the SAME scripts developers run locally (packaging/build_dmg.sh and
+# build_windows.ps1); this file only provisions the toolchain (Node, Rust, a Python venv at
+# .venv with PyInstaller) and publishes the results.
+#
+# Triggers:
+#   - tag push `v*`  → builds all targets and attaches them to a DRAFT GitHub Release
+#                      (review, then publish by hand; regardless of whether the
+#                      "Set as the latest release" box is checked, the published
+#                      event backstops the pointer — ensure-latest-release.yml).
+#   - manual run     → builds and uploads workflow artifacts only (no release).
+#
+# Each installer is uploaded twice: once with its versioned name (archive) and once with a
+# stable name (OpenWorker-macos-arm64.dmg, …) so the website can link to
+#   github.com/<repo>/releases/latest/download/<stable-name>
+# and never need updating.
+#
+# macOS signing + notarization: Tauri's bundler handles both during `tauri build` when the
+# APPLE_* env vars are present (import cert → sign app + sidecar with hardened runtime →
+# notarize via notarytool → staple). Driven by repo secrets:
+#   APPLE_CERTIFICATE            base64 .p12 (Developer ID Application cert + key)
+#   APPLE_CERTIFICATE_PASSWORD   the .p12 export password
+#   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_API_KEY_CONTENT        base64 App Store Connect API .p8 (notarytool)
+#   APPLE_API_KEY                the API key id
+#   APPLE_API_ISSUER             the API issuer id
+# When the secrets are absent (forks, scratch runs) the build degrades to unsigned —
+# installable via `xattr -cr`. Windows remains unsigned unless the Authenticode secrets
+# (WINDOWS_CERTIFICATE / WINDOWS_CERTIFICATE_PASSWORD) are configured; when present the
+# NSIS .exe and .msi are timestamp-signed via AzureSignTool before staging.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*", "app-v*"]
+  workflow_dispatch:
+
+# Least privilege by default: the `release` job opts into contents: write, every
+# other job only reads its checkout. Declared explicitly because an unset block
+# inherits the repository default (often read/write-all), and this workflow runs
+# dependency install code on the same runner as the code-signing secrets.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    # GitHub-only: macos/windows hosted runners don't exist on the internal
+    # runner; keep the file (tests read it) but skip here.
+    if: ${{ github.server_url == 'https://github.com' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest # Apple Silicon
+            slug: macos-arm64
+          # Intel macOS: macos-13 retired in Dec 2025; macos-15-intel replaced it and is
+          # the LAST x86_64 image Actions will offer (available until Aug 2027). Builds
+          # natively — the sidecar is a PyInstaller freeze, which cannot cross-compile.
+          - os: macos-15-intel
+            slug: macos-x64
+          - os: windows-latest
+            slug: windows
+    runs-on: ${{ matrix.os }}
+    env:
+      # A step's `if` is evaluated before that step's own `env` exists, and `secrets`
+      # is not available in `if` at all, so publish only the BOOLEAN, never the cert.
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: surfaces/gui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Toolchain fingerprint (cache-key salt)
+        # Windows-only. See the long explanation in ci.yml's `rust` job: rust-cache's
+        # key has no runner-image component, but `target/` carries whisper-rs-sys's
+        # CMake build directory with a hardcoded generator name and absolute MSVC
+        # paths, so an image roll poisons the next restore (F-ed599eee). Salting with
+        # the installed toolset makes that a cold build rather than a broken one.
+        if: runner.os == 'Windows'
+        id: toolchain
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsRoot) { throw "vswhere found no installation with the VC++ x64 toolset" }
+          $vsRoot = $vsRoot.Trim()
+          $msvc = Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory | Sort-Object Name | Select-Object -Last 1
+          if (-not $msvc) { throw "no MSVC toolset under $vsRoot\VC\Tools\MSVC" }
+          $vsVersion = Split-Path (Split-Path $vsRoot -Parent) -Leaf
+          $fp = "vs$vsVersion-msvc$($msvc.Name)"
+          "Computed toolchain fingerprint: $fp"
+          "fp=$fp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Empty on macOS on purpose: the fingerprint step is Windows-only, and an
+          # empty `key` input is the action's default behaviour there.
+          key: ${{ runner.os == 'Windows' && steps.toolchain.outputs.fp || '' }}
+          workspaces: surfaces/gui/src-tauri
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up the sidecar venv (.venv)
+        # The build scripts expect a venv at .venv with the package + PyInstaller.
+        # typer/tzdata are build-time-only (PyInstaller walks mcp.cli, which needs typer;
+        # tzdata ships zoneinfo for Windows). aisuite installs like any other dependency
+        # (git-pinned in pyproject.toml).
+        run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = "Windows" ]; then VPY=.venv/Scripts/python; else VPY=.venv/bin/python; fi
+          "$VPY" -m pip install --upgrade pip
+          "$VPY" -m pip install -r requirements-build.lock
+          "$VPY" -m pip install -e . --no-deps
+          "$VPY" -c "import aisuite, coworker"  # fail fast if either import breaks
+
+      - name: npm ci
+        working-directory: surfaces/gui
+        run: npm ci
+
+      - name: Build .dmg (macOS)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          # Auto-update artifact signing (minisign, separate from Apple signing). Absent →
+          # the build script skips updater artifacts with a warning (fork/scratch runs).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # Unset empty APPLE_* vars so runs without secrets stay cleanly unsigned
+          # (Tauri treats a present-but-empty var as a config error).
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER; do
+            [ -n "$(eval echo "\${$v:-}")" ] || unset "$v"
+          done
+          if [ -n "${APPLE_API_KEY_CONTENT:-}" ]; then
+            echo "$APPLE_API_KEY_CONTENT" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          fi
+          unset APPLE_API_KEY_CONTENT
+          bash packaging/build_dmg.sh
+
+      - name: Build .msi + NSIS .exe (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./packaging/build_windows.ps1
+
+      - name: Sign Windows installers (Authenticode)
+        # AzureSignTool (a .NET tool) timestamp-signs the NSIS .exe and .msi with the
+        # code-signing PFX provided by the WINDOWS_CERTIFICATE secret. Absent secrets →
+        # the build stays unsigned (SmartScreen warning), matching fork/scratch runs.
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          dotnet tool install --global AzureSignTool
+          $certPath = Join-Path $env:RUNNER_TEMP 'openworker-cert.pfx'
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signable = Get-ChildItem out -Recurse -Include *.exe, *.msi -ErrorAction SilentlyContinue
+          if (-not $signable) {
+            # The build script stages under surfaces/gui/src-tauri/target/release/bundle.
+            $signable = Get-ChildItem surfaces/gui/src-tauri/target/release/bundle -Recurse -Include *.exe, *.msi -ErrorAction SilentlyContinue
+          }
+          foreach ($f in $signable) {
+            Write-Host "Signing $($f.FullName)"
+            AzureSignTool sign `
+              --file $f.FullName `
+              --pfx-filename $certPath `
+              --pfx-password $env:WINDOWS_CERTIFICATE_PASSWORD `
+              --description "OpenWorker" `
+              --description-url "https://openworker.com" `
+              --timestamp-url "http://timestamp.digicert.com"
+          }
+
+      - name: Stage artifacts (versioned + stable names)
+        run: |
+          mkdir -p out
+          BUNDLE=surfaces/gui/src-tauri/target/release/bundle
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "$BUNDLE"/nsis/*.exe out/
+            cp "$BUNDLE"/nsis/*.exe out/OpenWorker-windows-setup.exe
+            cp "$BUNDLE"/msi/*.msi out/
+            cp "$BUNDLE"/msi/*.msi out/OpenWorker-windows.msi
+            # Updater signature for the NSIS installer (present only when the updater key
+            # secret is configured). The .sig signs CONTENT, so the stable rename is safe.
+            SIG=$(ls "$BUNDLE"/nsis/*.exe.sig 2>/dev/null | head -1 || true)
+            [ -n "$SIG" ] && cp "$SIG" out/OpenWorker-windows-setup.exe.sig
+          else
+            cp "$BUNDLE"/dmg/*.dmg out/
+            cp "$BUNDLE"/dmg/*.dmg out/OpenWorker-${{ matrix.slug }}.dmg
+            # macOS updater artifact: the signed .app tarball the installed app swaps in.
+            if [ -f "$BUNDLE"/macos/OpenWorker.app.tar.gz ]; then
+              cp "$BUNDLE"/macos/OpenWorker.app.tar.gz out/OpenWorker-${{ matrix.slug }}.app.tar.gz
+              cp "$BUNDLE"/macos/OpenWorker.app.tar.gz.sig out/OpenWorker-${{ matrix.slug }}.app.tar.gz.sig
+            fi
+          fi
+          ls -la out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.slug }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: ${{ github.server_url == 'https://github.com' }} && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Compose the auto-update manifest (latest.json)
+        # Shipped apps poll this repo's own releases/latest/download/latest.json —
+        # publishing this release IS pushing the update. Do not point the updater at
+        # another org's feed: whoever holds the matching minisign private key can
+        # replace code on every client. The tag must match tauri.conf.json's version or
+        # installed apps would see a permanent phantom update; fail loudly on drift.
+        # Runs only when signed updater artifacts exist (TAURI_SIGNING_PRIVATE_KEY set).
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          CONF_VERSION=$(python3 -c "import json; print(json.load(open('surfaces/gui/src-tauri/tauri.conf.json'))['version'])")
+          if [ "${TAG#v}" != "$CONF_VERSION" ]; then
+            echo "::error::tag $TAG != tauri.conf.json version $CONF_VERSION — bump the config before tagging"
+            exit 1
+          fi
+          if ls dist/*.sig >/dev/null 2>&1; then
+            python3 packaging/make_update_manifest.py \
+              --version "${TAG#v}" --tag "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --dist dist --out dist/latest.json \
+              --notes "OpenWorker ${TAG#v}"
+          else
+            echo "::warning::no updater signatures in dist/ — release ships WITHOUT auto-update manifest"
+          fi
+
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          draft: true
+          files: dist/*
+          generate_release_notes: true

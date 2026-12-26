@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+
+# Vitest coverage report output
+/coverage/
+
+# Playwright
+/test-results/
+/playwright-report/
+/e2e/_dbg.png
