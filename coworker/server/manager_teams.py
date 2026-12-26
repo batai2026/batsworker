@@ -1127,6 +1127,52 @@ class TeamsMixin(ManagerBase):
                         f"Pipeline “{pname}” advanced: {title} assigned to {assignee}"
                     )
                     rows.append({**row, "kind": "assigned", "assignee": assignee})
+            elif event["kind"] == "item_bid":
+                # A worker offered to take an open item — the lead decides.
+                note = clamp(payload.get("note") or "")
+                estimate = payload.get("estimate") or ""
+                offer = f" (estimate: {estimate})" if estimate else ""
+                lines.append(
+                    f"{event['actor']} bid for {title}{offer}: {note}"
+                    " — assign if they're the right fit."
+                )
+                rows.append(
+                    {
+                        **row,
+                        "kind": "bid",
+                        "actor": event["actor"],
+                        "note": self._clamp(
+                            payload.get("note") or "", self.DIGEST_CLAMP_UI
+                        ),
+                    }
+                )
+            elif event["kind"] == "item_voted":
+                # A recorded opinion — the tally decides nothing by itself.
+                choice = payload.get("choice") or "?"
+                vnote = clamp(payload.get("note") or "")
+                vnote = f" — “{vnote}”" if vnote else ""
+                try:
+                    tally = (
+                        self.team_store.votes(team.space, int(item_id))
+                        if item_id is not None
+                        else {"approve": 0, "reject": 0}
+                    )
+                    counts = f" [tally: {tally['approve']} approve / {tally['reject']} reject]"
+                except Exception:
+                    counts = ""
+                lines.append(
+                    f"{event['actor']} voted {choice} on {title}{vnote}{counts}"
+                )
+                rows.append(
+                    {
+                        **row,
+                        "kind": "vote",
+                        "choice": choice,
+                        "note": self._clamp(
+                            payload.get("note") or "", self.DIGEST_CLAMP_UI
+                        ),
+                    }
+                )
         for chat in chats or []:
             who = chat["author"] if chat["author_role"] != "user" else "[User]"
             lines.append(f"# team chat — {who}: {clamp(chat['text'])}")

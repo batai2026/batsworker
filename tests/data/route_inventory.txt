@@ -96,6 +96,11 @@ POST	/v1/board/items/assign	board_assign_item
 POST	/v1/board/items/claim	board_claim_item
 POST	/v1/board/link	board_link_items
 GET	/v1/board/pipelines	board_list_pipelines
+GET	/v1/board/pipeline	board_get_pipeline
+POST	/v1/board/items/bid	board_bid_item
+GET	/v1/board/items/bids	board_item_bids
+POST	/v1/board/items/vote	board_vote_item
+GET	/v1/board/items/votes	board_item_votes
 POST	/v1/board/pipelines	board_create_pipeline
 POST	/v1/board/items/attach	board_attach
 GET	/v1/board/attachment	board_attachment

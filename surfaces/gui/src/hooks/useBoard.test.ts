@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useBoard } from "./useBoard";
-import { boardTransition, getBoard } from "../api";
+import { boardTransition, getBoard, sessionPipelines } from "../api";
 
 vi.mock("../api", () => ({
   getBoard: vi.fn(),
   boardTransition: vi.fn(),
+  sessionPipelines: vi.fn(async () => []),
 }));
 
 const BOARD = {
@@ -43,6 +44,7 @@ describe("useBoard", () => {
 
   it("loads the board for a session and moves items", async () => {
     vi.mocked(getBoard).mockResolvedValue(BOARD);
+    vi.mocked(sessionPipelines as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     vi.mocked(boardTransition).mockResolvedValue({ ok: true } as any);
     const { result } = renderHook(() =>
       useBoard("cowork", "session", "s1", 0, false),

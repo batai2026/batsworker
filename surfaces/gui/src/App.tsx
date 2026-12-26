@@ -193,6 +193,7 @@ export function App() {
   // Agent teams (OPE-96): board for the current session's workspace space.
   const {
     board,
+    pipelines,
     boardOpen,
     setBoardOpen,
     boardDetailId,
@@ -1360,6 +1361,7 @@ export function App() {
           {boardOpen && board && board.space && (
             <BoardOverlay
               board={board}
+              pipelines={pipelines}
               onClose={() => {
                 setBoardOpen(false);
                 setBoardDetailId(null);

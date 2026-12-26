@@ -216,8 +216,20 @@ def test_tool_sets_are_role_filtered(store):
         "link",
         "create_pipeline",
         "list_pipelines",
+        "vote",
+        "votes",
+        "list_bids",
     }
-    assert worker_names == {"create_item", "list_items", "transition", "comment", "claim"}
+    assert worker_names == {
+        "create_item",
+        "list_items",
+        "transition",
+        "comment",
+        "claim",
+        "bid",
+        "vote",
+        "votes",
+    }
 
 
 def test_tools_return_errors_instead_of_raising(store):

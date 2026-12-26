@@ -28,16 +28,30 @@ LEAD_VERBS = (
     "link",
     "create_pipeline",
     "list_pipelines",
+    "vote",
+    "votes",
+    "list_bids",
 )
 # Workers file items too (a bug spotted in passing, a follow-up) — new items land
 # `open` and unassigned; nothing runs until the item is assigned. `claim` is
 # self-assignment: on an open-claims board (the default) a worker may pick up an
 # open, unassigned item — the store arbitrates races, the lead supervises by
-# exception (every claim lands in its feed; reassign/cancel revokes).
-WORKER_VERBS = ("create_item", "list_items", "transition", "comment", "claim")
-# The independent reviewer's surface: read the board, comment, and move review
+# exception (every claim lands in its feed; reassign/cancel revokes). `bid` offers
+# to take an open item (opinion, not a state change); `vote` records approve/reject.
+WORKER_VERBS = (
+    "create_item",
+    "list_items",
+    "transition",
+    "comment",
+    "claim",
+    "bid",
+    "vote",
+    "votes",
+)
+# The independent reviewer's surface: read the board, comment, move review
 # items to done (pass) or back to in_progress (reject). No create/claim/assign.
-REVIEWER_VERBS = ("list_items", "transition", "comment")
+# `vote` records opinion; the transition stays the reviewer's only verdict.
+REVIEWER_VERBS = ("list_items", "transition", "comment", "vote", "votes")
 JOURNAL_VERBS = ("journal_append", "journal_read")
 
 # Explicit schema: the auto-generator's normalizer strips every `title` key to drop
@@ -210,6 +224,33 @@ def board_tools(
         (running/done/canceled) and the current stage."""
         try:
             return {"pipelines": store.list_pipelines(space)}
+        except (BoardError, ValueError) as error:
+            return {"error": str(error)}
+
+    def bid(item: int, note: str = "", estimate: str = "") -> dict:
+        """Offer to take an open, unassigned work item: say why you're the right
+        fit (note) and roughly how long it takes (estimate). One live bid per
+        worker per item — re-bidding replaces your offer. The lead still assigns."""
+        return _call(store.bid, space, actor, item, note=note, estimate=estimate)
+
+    def vote(item: int, choice: str, note: str = "") -> dict:
+        """Record your approve/reject opinion on a work item (with an optional
+        note). One vote per actor — your last vote wins. Votes are opinion for the
+        lead's decision; the review transition stays the actual verdict."""
+        return _call(store.vote, space, actor, item, choice, note=note)
+
+    def list_bids(item: int) -> dict:
+        """Live bids on an item: one row per bidder with note and estimate."""
+        try:
+            return {"bids": store.bids(space, item)}
+        except (BoardError, ValueError) as error:
+            return {"error": str(error)}
+
+    def votes(item: int) -> dict:
+        """The vote tally on a work item: approve/reject counts plus each actor's
+        latest choice and note."""
+        try:
+            return store.votes(space, item)
         except (BoardError, ValueError) as error:
             return {"error": str(error)}
 

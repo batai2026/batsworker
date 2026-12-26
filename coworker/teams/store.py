@@ -68,6 +68,15 @@ PIPELINE_CREATED = "pipeline_created"
 PIPELINE_ADVANCED = "pipeline_advanced"
 # The actor id the log attributes automatic pipeline advances to.
 PIPELINE_ACTOR = "pipeline"
+# Opinion-collection verbs, distinct from the verdict state machine:
+# - BID: a worker offers to take an OPEN, UNASSIGNED item (note + estimate). The
+#   lead assigns (or not) — a bid never changes state. One live bid per actor per
+#   item: re-bidding replaces the note/estimate.
+# - VOTE: one approve/reject per actor on a live item, last vote wins. Votes are
+#   recorded opinion; the transition (review→done) stays the only verdict.
+ITEM_BID = "item_bid"
+ITEM_VOTED = "item_voted"
+VOTE_CHOICES = ("approve", "reject")
 
 _HASHED_FIELDS = (
     "ts",
@@ -179,6 +188,24 @@ class TeamStore:
                 stage_index INTEGER NOT NULL,
                 assignee TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (space, item_id)
+            );
+            CREATE TABLE IF NOT EXISTS team_bids (
+                space TEXT NOT NULL,
+                item_id INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                estimate TEXT NOT NULL DEFAULT '',
+                seq INTEGER NOT NULL,
+                PRIMARY KEY (space, item_id, actor)
+            );
+            CREATE TABLE IF NOT EXISTS team_votes (
+                space TEXT NOT NULL,
+                item_id INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                choice TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                seq INTEGER NOT NULL,
+                PRIMARY KEY (space, item_id, actor)
             );
             """)
         self._conn.commit()
@@ -392,8 +419,9 @@ class TeamStore:
         self._set_cursor(f"feed:{actor_id}:{space}", int(upto_seq))
 
     # Lead subscriptions: an ALLOWLIST of decision-demanding event classes — a
-    # worker moving its item to review/blocked, or filing a new item. Journal
-    # appends and routine comments never wake anyone.
+    # worker moving its item to review/blocked, filing a new item, bidding for
+    # an open one, or casting a vote. Journal appends and routine comments never
+    # wake anyone.
     SUBSCRIBED_TRANSITIONS = ("review", "blocked")
 
     def subscribed_events(
@@ -403,7 +431,7 @@ class TeamStore:
         key = f"sub:{subscriber}:{space}"
         events = self.events(
             space,
-            kinds=[ITEM_TRANSITIONED, ITEM_CREATED, ITEM_ASSIGNED],
+            kinds=[ITEM_TRANSITIONED, ITEM_CREATED, ITEM_ASSIGNED, ITEM_BID, ITEM_VOTED],
             since_seq=self._cursor(key),
             limit=limit,
         )
@@ -486,6 +514,8 @@ class TeamStore:
             self._conn.execute(
                 "DELETE FROM team_pipeline_stages WHERE space = ?", (space,)
             )
+            self._conn.execute("DELETE FROM team_bids WHERE space = ?", (space,))
+            self._conn.execute("DELETE FROM team_votes WHERE space = ?", (space,))
             rows = self._conn.execute(
                 "SELECT seq, ts, kind, actor, item_id, payload FROM team_events"
                 " WHERE space = ? ORDER BY seq",
@@ -788,6 +818,125 @@ class TeamStore:
             )
             self._conn.commit()
         return {"claims": claims}
+
+    # ------------------------------------------------- bids (offer to take work)
+
+    def bid(
+        self,
+        space: str,
+        actor: Actor,
+        item_id: int,
+        *,
+        note: str = "",
+        estimate: str = "",
+    ) -> dict[str, Any]:
+        """Offer to take an OPEN, UNASSIGNED item: one live bid per actor per item
+        (re-bidding replaces the note/estimate). A bid is an offer, never a state
+        change — the lead still assigns (or a claim wins) before work starts."""
+        self._require(actor, {Role.WORKER}, "bid")
+        if not (note or "").strip() and not (estimate or "").strip():
+            raise BoardError("a bid needs a note or an estimate")
+        with self._lock:
+            item = self._item(space, item_id)
+            if ItemState(item["state"]) is not ItemState.OPEN:
+                raise BoardError(
+                    f"item #{item_id} is {item['state']} — only open items can be"
+                    " bid on"
+                )
+            if item["assignee"]:
+                raise BoardError(
+                    f"item #{item_id} is already assigned to {item['assignee']}"
+                )
+            event = self.append_event(
+                space,
+                ITEM_BID,
+                actor,
+                item_id=item_id,
+                case_id=item["case_id"] or None,
+                payload={"note": note.strip(), "estimate": estimate.strip()},
+            )
+        return self.get_item(space, item_id, seq=event["seq"])
+
+    def bids(self, space: str, item_id: int) -> list[dict[str, Any]]:
+        """Live bids on an item (one row per bidder, latest offer)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT actor, note, estimate, seq FROM team_bids"
+                " WHERE space = ? AND item_id = ? ORDER BY seq",
+                (space, item_id),
+            ).fetchall()
+        return [
+            {
+                "actor": row["actor"],
+                "note": row["note"],
+                "estimate": row["estimate"],
+                "seq": row["seq"],
+            }
+            for row in rows
+        ]
+
+    # ------------------------------------------------- votes (recorded opinion)
+
+    def vote(
+        self,
+        space: str,
+        actor: Actor,
+        item_id: int,
+        choice: str,
+        *,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record one approve/reject opinion on a live item; the actor's last vote
+        wins. Votes are OPINION — the review→done transition stays the only verdict
+        (whoever holds the gate still decides)."""
+        if choice not in VOTE_CHOICES:
+            raise BoardError(
+                f"unknown vote choice: {choice} (use one of {VOTE_CHOICES})"
+            )
+        self._require(
+            actor,
+            {Role.USER, Role.LEAD, Role.WORKER, Role.REVIEWER},
+            "vote",
+        )
+        with self._lock:
+            item = self._item(space, item_id)
+            state = ItemState(item["state"])
+            if state in (ItemState.DONE, ItemState.CANCELED):
+                raise BoardError(
+                    f"item #{item_id} is {state.value} — no votes on settled items"
+                )
+            self.append_event(
+                space,
+                ITEM_VOTED,
+                actor,
+                item_id=item_id,
+                case_id=item["case_id"] or None,
+                payload={"choice": choice, "note": note.strip()},
+            )
+        return self.votes(space, item_id)
+
+    def votes(self, space: str, item_id: int) -> dict[str, Any]:
+        """Tally + the individual votes (one row per actor, latest choice)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT actor, choice, note, seq FROM team_votes"
+                " WHERE space = ? AND item_id = ? ORDER BY seq",
+                (space, item_id),
+            ).fetchall()
+        entries = [
+            {
+                "actor": row["actor"],
+                "choice": row["choice"],
+                "note": row["note"],
+                "seq": row["seq"],
+            }
+            for row in rows
+        ]
+        return {
+            "approve": sum(1 for e in entries if e["choice"] == "approve"),
+            "reject": sum(1 for e in entries if e["choice"] == "reject"),
+            "entries": entries,
+        }
 
     # -- reviewer roster -------------------------------------------------------
     # Reviewers staffed on a board's team. Settings, not history: identity (who may
@@ -1170,6 +1319,38 @@ class TeamStore:
                 "UPDATE team_items SET assignee = ?, updated_seq = ?"
                 " WHERE space = ? AND id = ?",
                 (payload.get("assignee") or "", seq, space, item_id),
+            )
+        elif kind == ITEM_BID:
+            # One live bid per actor per item: re-bidding replaces the offer.
+            self._conn.execute(
+                "INSERT INTO team_bids (space, item_id, actor, note, estimate, seq)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(space, item_id, actor) DO UPDATE SET"
+                " note = excluded.note, estimate = excluded.estimate, seq = excluded.seq",
+                (
+                    space,
+                    item_id,
+                    actor_id,
+                    str(payload.get("note") or ""),
+                    str(payload.get("estimate") or ""),
+                    seq,
+                ),
+            )
+        elif kind == ITEM_VOTED:
+            # One vote per actor per item: the last one wins.
+            self._conn.execute(
+                "INSERT INTO team_votes (space, item_id, actor, choice, note, seq)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(space, item_id, actor) DO UPDATE SET"
+                " choice = excluded.choice, note = excluded.note, seq = excluded.seq",
+                (
+                    space,
+                    item_id,
+                    actor_id,
+                    str(payload.get("choice") or ""),
+                    str(payload.get("note") or ""),
+                    seq,
+                ),
             )
         # Comment bodies and journal entries have no materialized state: their
         # projections read straight off the (indexed) log. Only the artifact

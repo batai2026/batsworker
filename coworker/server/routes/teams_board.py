@@ -297,6 +297,56 @@ def build_teams_board_router(manager: SessionManager) -> APIRouter:
             lambda actor: manager.team_store.get_pipeline(space, int(id)),
         )
 
+    @router.post("/v1/board/items/bid")
+    def board_bid_item(request: Request, body: dict):
+        body = body or {}
+
+        def run(actor):
+            item = manager.team_store.bid(
+                str(body.get("space", "")),
+                actor,
+                int(body.get("id", 0)),
+                note=str(body.get("note", "")),
+                estimate=str(body.get("estimate", "")),
+            )
+            manager.kick_team_tick()  # a bid is lead-decision news
+            return item
+
+        return _board(manager, request, run)
+
+    @router.get("/v1/board/items/bids")
+    def board_item_bids(request: Request, space: str, id: int):
+        return _board(
+            manager,
+            request,
+            lambda actor: {"bids": manager.team_store.bids(space, int(id))},
+        )
+
+    @router.post("/v1/board/items/vote")
+    def board_vote_item(request: Request, body: dict):
+        body = body or {}
+
+        def run(actor):
+            tally = manager.team_store.vote(
+                str(body.get("space", "")),
+                actor,
+                int(body.get("id", 0)),
+                str(body.get("choice", "")),
+                note=str(body.get("note", "")),
+            )
+            manager.kick_team_tick()  # votes are lead-decision news
+            return tally
+
+        return _board(manager, request, run)
+
+    @router.get("/v1/board/items/votes")
+    def board_item_votes(request: Request, space: str, id: int):
+        return _board(
+            manager,
+            request,
+            lambda actor: manager.team_store.votes(space, int(id)),
+        )
+
     @router.post("/v1/board/pipelines")
     def board_create_pipeline(request: Request, body: dict):
         body = body or {}

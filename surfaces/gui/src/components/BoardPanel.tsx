@@ -9,7 +9,14 @@
 // Both render the same Board data App owns; mutations go through the /board
 // endpoints and act as the USER.
 import { useEffect, useRef, useState } from "react";
-import type { Board, BoardItem, BoardItemDetail, BoardTimelineEvent } from "../api";
+import { useI18n } from "../i18n";
+import type {
+  Board,
+  BoardItem,
+  BoardItemDetail,
+  BoardPipeline,
+  BoardTimelineEvent,
+} from "../api";
 import { Icon } from "./Icon";
 
 // Rail display order: needs-attention first (mock UX-030: "blocked on top").
@@ -120,6 +127,7 @@ const LIST_SECTIONS: { label: string; states: string[] }[] = [
 
 export function BoardOverlay({
   board,
+  pipelines = [],
   onClose,
   onTransition,
   onComment,
@@ -129,6 +137,8 @@ export function BoardOverlay({
   initialItem,
 }: {
   board: Board;
+  // Stage chains over this board's items — a finished stage starts the next one.
+  pipelines?: BoardPipeline[];
   onClose: () => void;
   // (item, to, comment?) → performed as the user; App refetches on completion.
   onTransition?: (item: number, to: string, comment?: string) => void;
@@ -147,6 +157,7 @@ export function BoardOverlay({
   // opened another item and clobber the pane back (seen as the detail showing a
   // different item than the selected row). Stale responses are dropped.
   const openItemGen = useRef(0);
+  const { t } = useI18n();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -226,6 +237,51 @@ export function BoardOverlay({
         </div>
         <div className="board-overlay-body">
           <div className="board-list">
+            {pipelines.length > 0 && (
+              <div className="board-pipelines">
+                {pipelines.map((pipeline) => (
+                  <div
+                    className="board-pipeline"
+                    key={pipeline.pipeline_id}
+                    data-testid={`pipeline-${pipeline.pipeline_id}`}
+                  >
+                    <div className="board-pipeline-head">
+                      <span className="board-pipeline-name">{pipeline.name}</span>
+                      <span
+                        className={"board-pipeline-status st-" + pipeline.status}
+                      >
+                        {pipeline.status}
+                      </span>
+                    </div>
+                    <div className="board-pipeline-stages">
+                      {pipeline.stages.map((stage) => (
+                        <button
+                          className={
+                            "board-pipeline-stage"
+                            + (stage.index === pipeline.current_stage
+                              ? " current"
+                              : "")
+                            + (stage.state === "done" ? " done" : "")
+                          }
+                          key={stage.item}
+                          data-testid={`pipeline-stage-${stage.item}`}
+                          onClick={() => void openItem(stage.item)}
+                          title={t("Open this stage's work item")}
+                        >
+                          <span className="board-pipeline-step">
+                            {stage.index + 1}
+                          </span>
+                          <span className="board-pipeline-title">
+                            {stage.title}
+                          </span>
+                          <span className="board-pipeline-state">{stage.state}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {sections.map((section) => (
               <div key={section.label}>
                 <div className="board-lsec">{section.label}</div>

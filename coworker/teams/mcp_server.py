@@ -70,6 +70,12 @@ def build(dialect, *, space: str):
             (running/done/canceled) and the current stage."""
             return _safe(lambda: {"pipelines": dialect.list_pipelines(space)})
 
+        @mcp.tool()
+        def board_bids(item: int) -> Any:
+            """Live bids on an item: one row per worker offering to take it, with
+            their note and estimate. Assign the best fit with board_move/assign."""
+            return _safe(lambda: {"bids": dialect.bids(space, item)})
+
     @mcp.tool()
     def board_list(state: str = "", assignee: str = "") -> Any:
         """List work items on the board, optionally filtered by state
@@ -128,6 +134,27 @@ def build(dialect, *, space: str):
         """Comment on a work item — durable and attributed; answers that matter
         belong here. `refs` attach artifact pointers."""
         return _safe(dialect.comment, space, item, body, refs=list(refs or []))
+
+    @mcp.tool()
+    def board_vote(item: int, choice: str, note: str = "") -> Any:
+        """Record your approve/reject opinion on a work item (one vote per actor,
+        last wins). Opinion only — the review transition stays the actual verdict."""
+        return _safe(dialect.vote, space, item, choice, note=note)
+
+    @mcp.tool()
+    def board_votes(item: int) -> Any:
+        """The vote tally on an item: approve/reject counts plus each actor's
+        latest choice and note."""
+        return _safe(dialect.votes, space, item)
+
+    if role in ("worker",):
+
+        @mcp.tool()
+        def board_bid(item: int, note: str = "", estimate: str = "") -> Any:
+            """Offer to take an open, unassigned work item: why you're the right
+            fit (note) and roughly how long (estimate). One live bid per worker
+            per item; the lead still assigns."""
+            return _safe(dialect.bid, space, item, note=note, estimate=estimate)
 
     @mcp.tool()
     def board_attach(item: int, path: str, caption: str = "") -> Any:

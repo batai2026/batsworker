@@ -392,7 +392,7 @@ P2 已落地：动态团队扩缩容 + 自定义子智能体角色模板（随 p
 
 1. GUI 未加团队成员管理界面（REST/lead 工具已可用）；看板/团队面板的“添加成员”入口留待 UI 迭代。（后续已在 §17 补齐）
 2. 移除成员会删除预生成会话（含其 Inbox 项清理）；worker 会话的 workspace 为 lead 真实项目目录，`delete_session` 的 scratch 清理不会触及。
-3. §12 其余项（pipeline/review loop 一等编排、跨团队协作、人工审批节点、非编码角色）仍按后续排期。
+3. §12 其余项（pipeline/review loop 一等编排、跨团队协作、人工审批节点、非编码角色）仍按后续排期。（pipeline 已在 §18 落地；人工审批经既有 USER 看板面覆盖；竞标/投票已在 §19 落地）
 
 ## 17. 引擎侧小遗留：子智能体 provenance 与 token 用量回流（落地）
 
@@ -462,7 +462,70 @@ fetch-then-execute 地板看不到它），**它消耗的 token 也不计入父�
 
 1. **人工审批节点**：流水线阶段进入 `review` 后，USER 经 GUI 看板/REST（`board_transition`，act as USER）即完成人工裁决——现有审批面已覆盖，无需新代码；若需要“必须人工签收”的阶段门（禁止 reviewer 自动通过），后续可在阶段规约加 `gate: user`。
 2. 阶段打回（review→in_progress）与取消即停链：无自动重试/回退语义，与看板“打回即靠 assignee 消化”的原则一致。
-3. GUI 看板尚未渲染流水线分组视图（阶段链的 blocks 链接与 pipeline 端点已就绪）；`create_pipeline` 工具/CLI/REST 三入口均已可用。
-4. 竞标/投票与跨团队协作仍按 §12 排期。
+3. GUI 看板尚未渲染流水线分组视图（阶段链的 blocks 链接与 pipeline 端点已就绪）；`create_pipeline` 工具/CLI/REST 三入口均已可用。（后续已在 §19.2 补齐）
+4. 竞标/投票与跨团队协作仍按 §12 排期。（竞标/投票已在 §19.1 落地；跨团队协作收敛为既有开放面机制，见 §19.4）
+
+## 19. 实施记录：竞标/投票 + GUI 流水线视图 + 跨团队协作收敛
+
+### 19.1 竞标与投票（意见收集，区别于裁决状态机）
+
+两个新事件沿用同一条哈希链日志与“投影”纪律，但**都不改变状态机**——裁决仍只有
+`review→done`（transition）一条路，意见类动词只是把事实记在案上：
+
+- **竞标（`item_bid`）**：worker 对 `open` 且未指派的项提交“我合适 + 预估”（note +
+  estimate）；每个 worker 每项一份在席竞标（重投覆盖）；lead 在开放项上决策（assign 或
+  claim 照旧）。lead 的订阅 allowlist 加 `item_bid`——竞标即决策类新闻，唤醒 lead。
+- **投票（`item_voted`）**：任一团队成员（user/lead/reviewer/worker）对未结项投
+  approve/reject + note，每人一票、后投覆盖；汇总（approve/reject 计数 + 逐条意见）
+  从聚合表读出。投票**不是裁决**：review→done 仍由门禁持有者决定——职责分离与紧急
+  override 语义原样生效。`item_voted` 同样进 lead 订阅（唤醒带实时 tally）。
+- 投影纪律：`team_bids`/`team_votes` 聚合表由 `_apply` 折叠（每人每项一行，UPSERT），
+  `rebuild()` 重放复现；`verify_chain` 不变。
+
+| 面 | 改动 |
+|---|---|
+| `teams/store.py` | `bid`/`bids`、`vote`/`votes` + 两张聚合表 + 订阅 allowlist 扩展 |
+| `teams/tools.py` | worker：`bid`/`vote`/`votes`；reviewer：`vote`/`votes`；lead：`vote`/`votes`/`list_bids` |
+| `teams/dialect.py`、`mcp_server.py`、`routes/teams_board.py` | 同面同步：`POST /v1/board/items/bid`、`GET .../bids`、`POST .../vote`、`GET .../votes`；MCP `board_bid`（worker）/
+`board_vote`/`board_votes`（全员）/`board_bids`（lead） |
+| `server/manager_teams.py` | digest 新增 `item_bid`（含 estimate 与决策提示）与 `item_voted`（含实时 tally）分支 |
+
+### 19.2 GUI 流水线分组视图
+
+- `useBoard` 与 board 同周期拉取 `GET /v1/sessions/{id}/pipelines`（board 刷新即流水线刷新——
+  done 推进会改链）；空数组不渲染。
+- `BoardOverlay` 顶部新增流水线块：每个 pipeline 一张卡（名称 + 状态），阶段横排 chips
+  （序号 + 标题 + state），**当前阶段高亮**、完成阶段划线；点击阶段 chip 复用 `openItem`
+  在右侧详情面板打开该阶段的工作项（时间线/评论/裁决全量可见）。
+- i18n 新 key 已入 zh 词典；e2e 兜底路由（无 pipelines 时 catch-all `{}` → `?? []`）保证
+  既有 board 测试不受影响。
+
+### 19.3 验证结果
+
+- `pytest tests/test_team_bid_vote.py -q`：**12 passed**（竞标角色/内容/已指派/非 open 拒绝、
+  重投覆盖、双竞标、lead 唤醒、指派仍是唯一开工门；投票 tally/后投覆盖/角色矩阵/maybe 拒绝/
+  settled 拒绝、意见不改状态、rebuild 复现、voter 不自唤醒；工具面角色矩阵；REST 双端点 +
+  结构化 400）。
+- `pytest tests/test_team_pipeline.py tests/test_team_board.py tests/test_team_wake.py
+  tests/test_teams_reviewer.py -q`：45 passed（回归，含 lead 工具集断言更新与 digest 分支）。
+- GUI：`tsc` 0 错；`vitest` **243 passed**（useBoard mock 补 `sessionPipelines`）；`check_i18n`
+  全部已译。
+- `ruff` 全仓 All checks passed；`tools/typecheck.py` ratchet **397 == 397**（修掉 digest 新分支的
+  `int(item_id)` None 传参后达标）；路由基线重生成 **244 routes**。
+
+### 19.4 跨团队协作：收敛为既有开放面机制（不新增原语）
+
+跨团队协作在现有架构下已有三条真实通道，本轮将其文档化收敛而非再造：
+
+1. **开放面身份**（OPE-100）：另一团队的成员经 `ocw board token --actor … --role …` 加入
+   本团队的 board 作 worker/reviewer——身份由令牌绑定、权威由 store 把关，与本地成员
+   完全同权同责。竞标/投票对开放面成员原样可用（REST/MCP/CLI 全部同面）。
+2. **journal case 跨板存活**：case 键控于 journal store 而非 board——两个团队对同一
+   case 追加 finding/decision 即知识共享，case 生命周期不随 board 死亡。
+3. **流水线阶段指派外部 actor**：`assign`/pipeline 阶段声明 accept 任意 actor id——
+   把某阶段交给另一团队的代表（其以开放面身份工作）即可实现跨团队接力。
+
+不做 `blocks` 跨 space 链接：状态机与投影视图均按 space 键控，跨 space 依赖会让两个
+独立板的生命周期互相钩住；外部协作走开放面身份即可表达。
 
 

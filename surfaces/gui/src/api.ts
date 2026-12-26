@@ -400,6 +400,36 @@ export async function adminCancelSubagentJob(
   return res.json();
 }
 
+// Pipelines (first-class multi-stage orchestration): the session board's
+// stage chains — status derives from the stage items' states.
+export interface BoardPipelineStage {
+  index: number;
+  item: number;
+  title: string;
+  assignee: string;
+  state: string;
+  assigned_to: string;
+}
+
+export interface BoardPipeline {
+  pipeline_id: number;
+  name: string;
+  status: "running" | "done" | "canceled";
+  current_stage: number | null;
+  stages: BoardPipelineStage[];
+  created_ts: string;
+}
+
+export async function sessionPipelines(
+  sessionId: string,
+): Promise<BoardPipeline[]> {
+  const res = await fetch(
+    `${httpBase()}/v1/sessions/${encodeURIComponent(sessionId)}/pipelines`,
+  );
+  const data = await res.json();
+  return data.pipelines ?? [];
+}
+
 // Team staffing (P2): add/remove members on a running team, keyed by the LEAD session.
 export async function addTeamMember(
   sessionId: string,

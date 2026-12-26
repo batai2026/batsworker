@@ -456,6 +456,7 @@ export const zhCards = {
   "call name (optional)": "称呼名（可选）",
   "Stop this subagent run — the parent turn continues": "停止此子智能体运行——父会话轮次继续",
   "cancelling…": "取消中…",
+  "Open this stage's work item": "打开此阶段的工作项",
   "The agent asks to make a folder this session's workspace": "agent 请求将一个文件夹设为本次会话的工作区",
   "The agent is requesting access to a folder": "agent 正在请求访问一个文件夹",
   "The agent proposed a plan": "agent 提出了一份计划",

@@ -88,6 +88,19 @@ class BoardDialect(Protocol):
         case: Optional[str] = None,
     ) -> dict[str, Any]: ...
     def list_pipelines(self, space: str) -> list[dict[str, Any]]: ...
+    def bid(
+        self,
+        space: str,
+        item_id: int,
+        *,
+        note: str = "",
+        estimate: str = "",
+    ) -> dict[str, Any]: ...
+    def vote(
+        self, space: str, item_id: int, choice: str, *, note: str = ""
+    ) -> dict[str, Any]: ...
+    def bids(self, space: str, item_id: int) -> list[dict[str, Any]]: ...
+    def votes(self, space: str, item_id: int) -> dict[str, Any]: ...
     def attach(
         self,
         space: str,
@@ -230,6 +243,29 @@ class LocalDialect:
 
     def list_pipelines(self, space: str) -> list[dict[str, Any]]:
         return self.store.list_pipelines(space)
+
+    def bid(
+        self,
+        space: str,
+        item_id: int,
+        *,
+        note: str = "",
+        estimate: str = "",
+    ) -> dict[str, Any]:
+        return self.store.bid(
+            space, self.actor, item_id, note=note, estimate=estimate
+        )
+
+    def vote(
+        self, space: str, item_id: int, choice: str, *, note: str = ""
+    ) -> dict[str, Any]:
+        return self.store.vote(space, self.actor, item_id, choice, note=note)
+
+    def bids(self, space: str, item_id: int) -> list[dict[str, Any]]:
+        return self.store.bids(space, item_id)
+
+    def votes(self, space: str, item_id: int) -> dict[str, Any]:
+        return self.store.votes(space, item_id)
 
     def attach(
         self,
@@ -482,6 +518,37 @@ class RemoteDialect:
 
     def list_pipelines(self, space: str) -> list[dict[str, Any]]:
         return self._get("/v1/board/pipelines", {"space": space})["pipelines"]
+
+    def bid(
+        self,
+        space: str,
+        item_id: int,
+        *,
+        note: str = "",
+        estimate: str = "",
+    ) -> dict[str, Any]:
+        return self._post(
+            "/v1/board/items/bid",
+            {"space": space, "id": item_id, "note": note, "estimate": estimate},
+        )
+
+    def vote(
+        self, space: str, item_id: int, choice: str, *, note: str = ""
+    ) -> dict[str, Any]:
+        return self._post(
+            "/v1/board/items/vote",
+            {"space": space, "id": item_id, "choice": choice, "note": note},
+        )
+
+    def bids(self, space: str, item_id: int) -> list[dict[str, Any]]:
+        return self._get(
+            "/v1/board/items/bids", {"space": space, "id": item_id}
+        )["bids"]
+
+    def votes(self, space: str, item_id: int) -> dict[str, Any]:
+        return self._get(
+            "/v1/board/items/votes", {"space": space, "id": item_id}
+        )
 
     def attach(
         self,
