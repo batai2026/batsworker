@@ -324,6 +324,106 @@ export async function boardTransition(
   return res.json();
 }
 
+// ---- Subagents (P1a/P2): local admin surface (settings UI) + team staffing ----
+
+export interface SubagentTokenEntry {
+  prefix: string;
+  actor: string;
+  allowed_roles: string[];
+  workspace: string;
+  permission_ceiling: string;
+  label: string;
+  created_ts: string;
+  expires_at: string;
+}
+
+export interface SubagentJob {
+  job_id: string;
+  token_prefix: string;
+  actor: string;
+  role: string;
+  task: string;
+  criteria: string;
+  status: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  cancel_requested: boolean;
+  error: string;
+}
+
+export async function listSubagentTokens(): Promise<SubagentTokenEntry[]> {
+  const res = await fetch(`${httpBase()}/v1/subagents/tokens`);
+  const data = await res.json();
+  return data.tokens ?? [];
+}
+
+export async function mintSubagentToken(body: {
+  actor: string;
+  roles?: string[];
+  workspace?: string;
+  permission_ceiling?: string;
+  label?: string;
+}): Promise<{ token: string; entry: Omit<SubagentTokenEntry, "digest"> } | { error: string }> {
+  const res = await fetch(`${httpBase()}/v1/subagents/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+export async function revokeSubagentToken(prefix: string): Promise<{ revoked: number }> {
+  const res = await fetch(`${httpBase()}/v1/subagents/tokens/revoke`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prefix }),
+  });
+  return res.json();
+}
+
+export async function adminSubagentJobs(status = ""): Promise<SubagentJob[]> {
+  const res = await fetch(
+    `${httpBase()}/v1/subagents/admin/jobs${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+  );
+  const data = await res.json();
+  return data.jobs ?? [];
+}
+
+export async function adminCancelSubagentJob(
+  jobId: string,
+): Promise<SubagentJob | { detail: string }> {
+  const res = await fetch(
+    `${httpBase()}/v1/subagents/admin/jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" },
+  );
+  return res.json();
+}
+
+// Team staffing (P2): add/remove members on a running team, keyed by the LEAD session.
+export async function addTeamMember(
+  sessionId: string,
+  member: { persona: string; name?: string; model?: string; reason?: string },
+): Promise<{ ok: boolean; actor?: string; session_id?: string; role?: string; error?: string }> {
+  const res = await fetch(`${httpBase()}/v1/teams/${encodeURIComponent(sessionId)}/members`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(member),
+  });
+  return res.json();
+}
+
+export async function removeTeamMember(
+  sessionId: string,
+  actor: string,
+): Promise<{ ok: boolean; removed?: string; session_deleted?: boolean; error?: string; items?: string[] }> {
+  const res = await fetch(
+    `${httpBase()}/v1/teams/${encodeURIComponent(sessionId)}/members/${encodeURIComponent(actor)}`,
+    { method: "DELETE" },
+  );
+  return res.json();
+}
+
 export interface ChatMessage {
   seq: number;
   ts: string;
@@ -1184,6 +1284,8 @@ export interface Persona {
   group?: string; // "general" | "security"
   version?: string;
   installed_at?: string;
+  // Team identity from the manifest ("lead"|"worker"|"reviewer"|null) — staffing UI filter.
+  team?: string | null;
 }
 
 export interface PersonaConsent {
@@ -2797,6 +2899,11 @@ export class Session {
 
   interrupt() {
     this.send({ type: "interrupt" });
+  }
+
+  // Cancel ONE in-flight subagent run (the card's ✕) — the parent turn continues.
+  cancelSubagent(runId: string) {
+    this.send({ type: "subagent_cancel", run_id: runId });
   }
 
   // Re-run a turn that ended in a provider error — no new user message; the server

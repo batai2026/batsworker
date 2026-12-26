@@ -1113,6 +1113,19 @@ export function App() {
                     onOpenConnectors={() => setSurface("integrations")}
                     onAllowAnyway={allowAnyway}
                     onUndoMemory={(id, previous) => void undoMemorySave(id, previous)}
+                    // P0 runtime: stop ONE subagent run (the card's ✕). The optimistic
+                    // status flips the button to "cancelling…"; the server's
+                    // subagent_finished event closes the card with the real status.
+                    onCancelSubagent={(rid) => {
+                      sessionRef.current?.cancelSubagent(rid);
+                      setItems((p) =>
+                        p.map((it) =>
+                          it.kind === "subagent" && it.id === rid
+                            ? { ...it, cancelling: true }
+                            : it,
+                        ),
+                      );
+                    }}
                     // §33 ref #3: sub-threshold streamed text renders INSIDE the live turn
                     // group (header when collapsed, quiet line when expanded) — never as a
                     // floating paragraph.
@@ -1338,6 +1351,10 @@ export function App() {
             teamChatUnread={curSession?.team?.chat_unread || 0}
             onOpenTeamChat={() => setChatTeam(curSession?.team?.team_id || "")}
             onOpenWorker={(w) => void selectSession(w.session_id, w.workspace, w.agent)}
+            // Dynamic staffing (P2): the dropdown + a session-list refresh after
+            // add/remove (staffing spawns/deletes sessions server-side).
+            personas={personas}
+            onTeamChanged={refreshSessions}
             openBoardKey={boardRailKey}
           />
           {boardOpen && board && board.space && (

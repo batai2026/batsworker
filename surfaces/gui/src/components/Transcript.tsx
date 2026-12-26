@@ -444,6 +444,9 @@ interface Props {
   onUndoMemory?: (id: number, previous?: string) => void;
   // §8.4 "Allow anyway" on a reviewer-denied tool: one-shot exact-action override.
   onAllowAnyway?: (name: string, args: any) => void;
+  // P0 runtime: cancel ONE in-flight subagent run (the card's ✕) — the parent turn
+  // keeps going; a subagent_finished event closes the card with status cancelled.
+  onCancelSubagent?: (runId: string) => void;
 }
 
 // The transcript index whose notice gets the Retry button: the tail error notice, looking
@@ -503,7 +506,7 @@ function McpNotice({
 }
 
 
-export function Transcript({ items, running, streamingText, onRetry, onOpenConnectors, onUndoMemory, onAllowAnyway }: Props) {
+export function Transcript({ items, running, streamingText, onRetry, onOpenConnectors, onUndoMemory, onAllowAnyway, onCancelSubagent }: Props) {
   const { t } = useI18n();
   // §33 grouping: a turn = the maximal run of assistant/tool/resolved-approval items between
   // breakers (user, connector, notices, plan/dir requests…). Trailing assistant texts are the
@@ -640,6 +643,16 @@ export function Transcript({ items, running, streamingText, onRetry, onOpenConne
                   {item.status}
                   {item.verdict ? ` · ${item.verdict}` : ""}
                 </span>
+                {item.status === "running" && onCancelSubagent && (
+                  <button
+                    className="mcp-notice-act"
+                    data-testid="subagent-cancel"
+                    onClick={() => onCancelSubagent(item.id)}
+                    title={t("Stop this subagent run — the parent turn continues")}
+                  >
+                    {item.cancelling ? t("cancelling…") : t("Cancel")}
+                  </button>
+                )}
                 {item.summary ? <div className="text-muted mt-1">{item.summary}</div> : null}
               </div>
             );

@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { LANGUAGES, useI18n, type MessageKey } from "../i18n";
 import {
+  adminCancelSubagentJob,
+  adminSubagentJobs,
   getSettings,
   getTrustedWorkspaces,
+  listSubagentTokens,
+  mintSubagentToken,
+  revokeSubagentToken,
   setAutoApprove,
   setAutoApproveShadow,
   setCompactionSettings,
@@ -15,6 +20,8 @@ import {
   type CompactionSettings,
   type ModelSettings,
   type PdfSettings,
+  type SubagentJob,
+  type SubagentTokenEntry,
   type WorkspaceCommandTrust,
 } from "../api";
 import {
@@ -55,7 +62,7 @@ import { showPersonas } from "../flags";
 // Models + Personas host the existing tab components inside the page shell (field re-skin to follow).
 // "appearance" is the General tab's stable key — callers deep-link with it, so the
 // rename (UX-021) changed only the label. "files" folded into General as a card.
-type SetTab = "appearance" | "models" | "context" | "skills" | "voice" | "memory" | "personas" | "security";
+type SetTab = "appearance" | "models" | "context" | "skills" | "voice" | "memory" | "personas" | "security" | "subagents";
 
 const CARD = "rounded-xl2 border border-line bg-panel";
 const FIELD_LABEL = "text-[13px] font-medium text-ink";
@@ -69,7 +76,7 @@ const BTN_BORDERED =
 const SET_TABS: {
   key: SetTab;
   label: string;
-  icon: "sliders" | "code" | "mic" | "archive" | "sparkle" | "book" | "refresh" | "shield";
+  icon: "sliders" | "code" | "mic" | "archive" | "sparkle" | "book" | "refresh" | "shield" | "table";
 }[] = [
   { key: "appearance", label: "General", icon: "sliders" },
   { key: "models", label: "Models", icon: "code" },
@@ -79,6 +86,7 @@ const SET_TABS: {
   { key: "memory", label: "Memory", icon: "archive" },
   { key: "security", label: "Security", icon: "shield" },
   { key: "personas", label: "Coworkers", icon: "sparkle" },
+  { key: "subagents", label: "Subagents", icon: "table" },
 ];
 
 export function SettingsView({
@@ -153,6 +161,8 @@ export function SettingsView({
             <MemorySection />
           ) : tab === "security" ? (
             <SecuritySection />
+          ) : tab === "subagents" ? (
+            <SubagentsSection />
           ) : (
             <PersonasSection onOpenPersona={onOpenPersona} />
           )}
@@ -1035,5 +1045,231 @@ function FilesCard() {
       </div>
       {scratchMsg && <div className="text-[13px] text-muted mt-2.5">{scratchMsg}</div>}
     </div>
+  );
+}
+
+// ---- Subagents (P1a/P2): the local admin surface for external subagent runs ----
+
+function SubagentsSection() {
+  const { t } = useI18n();
+  const [tokens, setTokens] = useState<SubagentTokenEntry[]>([]);
+  const [jobs, setJobs] = useState<SubagentJob[]>([]);
+  const [mintOpen, setMintOpen] = useState(false);
+  const [mintActor, setMintActor] = useState("");
+  const [mintRoles, setMintRoles] = useState("explore");
+  const [mintWorkspace, setMintWorkspace] = useState("");
+  const [mintLabel, setMintLabel] = useState("");
+  const [minted, setMinted] = useState(""); // the one-time plaintext reveal
+  const [msg, setMsg] = useState("");
+
+  const load = () => {
+    listSubagentTokens().then(setTokens).catch(() => {});
+    adminSubagentJobs().then(setJobs).catch(() => {});
+  };
+  useEffect(load, []);
+
+  const doMint = async () => {
+    setMsg("");
+    const roles = mintRoles
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean);
+    const res = await mintSubagentToken({
+      actor: mintActor.trim(),
+      roles,
+      workspace: mintWorkspace.trim(),
+      label: mintLabel.trim(),
+    });
+    if ("error" in res) {
+      setMsg(res.error || t("Failed to mint the token"));
+      return;
+    }
+    setMinted(res.token);
+    setMintOpen(false);
+    setMintActor("");
+    setMintRoles("explore");
+    setMintWorkspace("");
+    setMintLabel("");
+    load();
+  };
+
+  const doRevoke = async (prefix: string) => {
+    const res = await revokeSubagentToken(prefix);
+    setMsg(t("Revoked {n} token(s)", { n: String(res.revoked ?? 0) }));
+    load();
+  };
+
+  const doCancel = async (jobId: string) => {
+    await adminCancelSubagentJob(jobId);
+    load();
+  };
+
+  const statusTone = (s: string) =>
+    s === "running" || s === "pending_approval"
+      ? "text-accent"
+      : s === "completed"
+        ? "text-ok"
+        : "text-muted";
+
+  return (
+    <section>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-semibold text-ink">{t("Subagents")}</h2>
+          <p className={FIELD_HELP}>
+            {t(
+              "External harnesses run subagent jobs through bearer tokens. Mint one per machine/harness; the plaintext is shown once.",
+            )}
+          </p>
+        </div>
+        <button
+          className={BTN_ACCENT}
+          data-testid="subagent-mint-open"
+          onClick={() => {
+            setMintOpen((v) => !v);
+            setMinted("");
+          }}
+        >
+          {t("Mint token")}
+        </button>
+      </div>
+
+      {msg && (
+        <div className="text-[13px] text-muted mt-2" data-testid="subagent-msg">
+          {msg}
+        </div>
+      )}
+
+      {minted && (
+        <div className={`${CARD} p-3.5 mt-3`} data-testid="subagent-minted">
+          <div className={FIELD_LABEL}>{t("Copy the token now — it is not stored in plaintext")}</div>
+          <div className="flex items-center gap-2 mt-2">
+            <code className="flex-1 min-w-0 text-[12px] bg-paper border border-line rounded-lg px-2.5 py-2 break-all select-all">
+              {minted}
+            </code>
+            <button
+              className={BTN_BORDERED}
+              onClick={() => {
+                void navigator.clipboard?.writeText(minted);
+                setMsg(t("Copied"));
+              }}
+            >
+              {t("Copy")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mintOpen && (
+        <div className={`${CARD} p-3.5 mt-3 space-y-2.5`} data-testid="subagent-mint-form">
+          <label className="block">
+            <span className={FIELD_LABEL}>{t("Actor")}</span>
+            <input
+              className={`${INPUT} w-full mt-1`}
+              value={mintActor}
+              onChange={(e) => setMintActor(e.target.value)}
+              placeholder={t("e.g. ci-harness")}
+            />
+          </label>
+          <label className="block">
+            <span className={FIELD_LABEL}>{t("Roles (comma-separated)")}</span>
+            <input
+              className={`${INPUT} w-full mt-1`}
+              value={mintRoles}
+              onChange={(e) => setMintRoles(e.target.value)}
+            />
+          </label>
+          <label className="block">
+            <span className={FIELD_LABEL}>{t("Workspace (optional)")}</span>
+            <input
+              className={`${INPUT} w-full mt-1`}
+              value={mintWorkspace}
+              onChange={(e) => setMintWorkspace(e.target.value)}
+            />
+          </label>
+          <label className="block">
+            <span className={FIELD_LABEL}>{t("Label (optional)")}</span>
+            <input
+              className={`${INPUT} w-full mt-1`}
+              value={mintLabel}
+              onChange={(e) => setMintLabel(e.target.value)}
+            />
+          </label>
+          <button
+            className={BTN_ACCENT}
+            disabled={!mintActor.trim()}
+            data-testid="subagent-mint-submit"
+            onClick={() => void doMint()}
+          >
+            {t("Mint")}
+          </button>
+        </div>
+      )}
+
+      <div className={`${CARD} mt-4 divide-y divide-line`}>
+        <div className="px-4 py-3 text-[13px] font-semibold">{t("Tokens")}</div>
+        {tokens.length === 0 ? (
+          <div className="px-4 py-3 text-[13px] text-muted">{t("No subagent tokens yet.")}</div>
+        ) : (
+          tokens.map((tk) => (
+            <div className="px-4 py-3 flex items-center gap-3" key={tk.prefix}>
+              <code className="text-[12px] text-muted shrink-0">{tk.prefix}</code>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] text-ink truncate">
+                  {tk.actor}
+                  {tk.label ? <span className="text-muted"> · {tk.label}</span> : null}
+                </div>
+                <div className="text-[12px] text-muted truncate">
+                  {(tk.allowed_roles || []).join(", ")}
+                  {tk.workspace ? ` · ${tk.workspace}` : ""}
+                  {tk.expires_at ? ` · ${t("expires")} ${tk.expires_at}` : ""}
+                </div>
+              </div>
+              <button
+                className={BTN_BORDERED}
+                data-testid={`subagent-revoke-${tk.prefix}`}
+                onClick={() => void doRevoke(tk.prefix)}
+              >
+                {t("Revoke")}
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className={`${CARD} mt-4 divide-y divide-line`}>
+        <div className="px-4 py-3 text-[13px] font-semibold">{t("Jobs")}</div>
+        {jobs.length === 0 ? (
+          <div className="px-4 py-3 text-[13px] text-muted">{t("No subagent jobs yet.")}</div>
+        ) : (
+          jobs.slice(0, 40).map((j) => (
+            <div className="px-4 py-3" key={j.job_id} data-testid={`subagent-job-${j.job_id}`}>
+              <div className="flex items-center gap-3">
+                <code className="text-[12px] text-muted shrink-0">{j.role}</code>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] text-ink truncate">{j.task}</div>
+                  <div className={"text-[12px] " + statusTone(j.status)}>
+                    {j.status}
+                    {j.cancel_requested ? ` · ${t("cancel requested")}` : ""}
+                    {j.actor ? ` · ${j.actor}` : ""}
+                  </div>
+                </div>
+                {(j.status === "queued" ||
+                  j.status === "running" ||
+                  j.status === "pending_approval") && (
+                  <button
+                    className={BTN_BORDERED}
+                    data-testid={`subagent-job-cancel-${j.job_id}`}
+                    onClick={() => void doCancel(j.job_id)}
+                  >
+                    {t("Cancel")}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
   );
 }

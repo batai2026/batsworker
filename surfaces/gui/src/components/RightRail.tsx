@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 // Emits the asset URL only; the worker itself loads lazily with the pdfjs chunk.
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
+  addTeamMember,
   getArtifacts,
   getBrowserState,
   getJournalCases,
   getRoots,
   listCheckpoints,
   readArtifact,
+  removeTeamMember,
   revealArtifact,
   rollbackCheckpoint,
   takeBrowserScreenshot,
@@ -18,6 +20,7 @@ import {
   type BrowserState,
   type CheckpointTurn,
   type JournalCase,
+  type Persona,
   type RootInfo,
 } from "../api";
 import type { SessionInfo, TodoItem } from "../types";
@@ -85,6 +88,10 @@ interface Props {
   teamChatUnread?: number;
   onOpenTeamChat?: () => void;
   onOpenWorker?: (s: SessionInfo) => void;
+  // Dynamic staffing (P2): installed personas (the add-member dropdown filters on
+  // manifest team eligibility) + a refresh hook for the session list after a change.
+  personas?: Persona[] | null;
+  onTeamChanged?: () => void;
   // Bumped when a [.](board:) chip in the transcript is clicked — expands the Board section.
   openBoardKey?: number;
 }
@@ -114,9 +121,36 @@ export function RightRail({
   teamChatUnread = 0,
   onOpenTeamChat,
   onOpenWorker,
+  personas,
+  onTeamChanged,
   openBoardKey = 0,
 }: Props) {
   const { t } = useI18n();
+  // Dynamic staffing (P2): the lead's add/remove surface. Results surface inline;
+  // removal refusals list the active items the worker still holds.
+  const [teamMsg, setTeamMsg] = useState("");
+  const handleAddMember = async (personaId: string, name: string) => {
+    setTeamMsg("");
+    const res = await addTeamMember(sessionId, { persona: personaId, name });
+    if (res.ok) {
+      setTeamMsg(t("Added {actor}", { actor: res.actor || personaId }));
+      onTeamChanged?.();
+    } else {
+      setTeamMsg(res.error || t("Failed to add the coworker"));
+    }
+  };
+  const handleRemoveMember = async (w: SessionInfo) => {
+    setTeamMsg("");
+    const actor = w.team?.actor || "";
+    const res = await removeTeamMember(sessionId, actor);
+    if (res.ok) {
+      setTeamMsg(t("Removed {actor}", { actor }));
+      onTeamChanged?.();
+    } else {
+      const held = res.items?.length ? ` (${res.items.join(", ")})` : "";
+      setTeamMsg((res.error || t("Failed to remove the coworker")) + held);
+    }
+  };
   // Seventeenth pass: every panel starts collapsed and nothing auto-expands — a count
   // chip is the maximum signal. One exception survives (solo sessions only): Progress
   // still auto-opens the first time a live turn has todos.
@@ -380,18 +414,13 @@ export function RightRail({
             >
               <div className="rail-team" data-testid="team-panel">
                 {teamMembers.map((w) => (
-                  <button
-                    className="rail-team-row"
+                  <TeamMemberRow
                     key={w.session_id}
-                    data-testid={`team-row-${w.team?.actor || w.session_id}`}
-                    onClick={() => onOpenWorker?.(w)}
-                    title={t("Open {actor}'s session", { actor: w.team?.actor || "worker" })}
-                  >
-                    <span className={"team-dot " + (w.team?.status || "idle")} />
-                    <span className="rail-team-name">{w.team?.actor || w.agent}</span>
-                    <span className="rail-team-item">{w.team?.current_item || t("sleeping")}</span>
-                    <span className="rail-team-open">{t("open ↗")}</span>
-                  </button>
+                    member={w}
+                    isLead={isLead}
+                    onOpen={() => onOpenWorker?.(w)}
+                    onRemove={() => void handleRemoveMember(w)}
+                  />
                 ))}
                 {teamChatEnabled && onOpenTeamChat && (
                   <button className="rail-team-row rail-chat-row" data-testid="team-chat-row" onClick={onOpenTeamChat}>
@@ -400,6 +429,8 @@ export function RightRail({
                     {teamChatUnread > 0 && <span className="team-chat-badge">{teamChatUnread}</span>}
                   </button>
                 )}
+                {isLead && <AddMemberRow personas={personas} onAdd={handleAddMember} />}
+                {teamMsg && <div className="rail-muted" data-testid="team-staffing-msg">{teamMsg}</div>}
               </div>
             </RailSection>
           )}
@@ -1261,4 +1292,134 @@ function formatBytes(bytes: number): string {
 function formatTime(epochSeconds: number): string {
   if (!epochSeconds) return "";
   return new Date(epochSeconds * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+// Dynamic staffing (P2): one team member row. A reviewer carries a badge (role
+// separation is the whole point of the review gate); leads get the remove
+// affordance — two-step so a stray click can't delete a coworker.
+function TeamMemberRow({
+  member,
+  isLead,
+  onOpen,
+  onRemove,
+}: {
+  member: SessionInfo;
+  isLead: boolean;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const { t } = useI18n();
+  const [confirming, setConfirming] = useState(false);
+  const actor = member.team?.actor || member.agent;
+  return (
+    <div className="rail-team-row" data-testid={`team-row-${actor}`}>
+      <button className="rail-team-row-main" onClick={onOpen} title={t("Open {actor}'s session", { actor })}>
+        <span className={"team-dot " + (member.team?.status || "idle")} />
+        <span className="rail-team-name">{actor}</span>
+        {member.team?.role === "reviewer" && (
+          <span className="team-role-badge" data-testid="team-reviewer-badge">{t("reviewer")}</span>
+        )}
+        <span className="rail-team-item">{member.team?.current_item || t("sleeping")}</span>
+        <span className="rail-team-open">{t("open ↗")}</span>
+      </button>
+      {isLead &&
+        (confirming ? (
+          <button
+            className="rail-mini-btn team-remove-btn"
+            data-testid="team-remove-confirm"
+            onClick={() => {
+              setConfirming(false);
+              onRemove();
+            }}
+            title={t("Confirm removal")}
+          >
+            {t("sure?")}
+          </button>
+        ) : (
+          <button
+            className="rail-mini-btn team-remove-btn"
+            data-testid="team-remove"
+            onClick={() => setConfirming(true)}
+            title={t("Remove {actor} from the team", { actor })}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        ))}
+    </div>
+  );
+}
+
+// The lead's add-member entry: collapsed to one quiet button until opened, then a
+// three-field inline form. The dropdown lists only team-capable personas
+// (manifest `team: worker|reviewer`) — staffing fails closed server-side anyway.
+function AddMemberRow({
+  personas,
+  onAdd,
+}: {
+  personas?: Persona[] | null;
+  onAdd: (personaId: string, name: string) => void;
+}) {
+  const { t } = useI18n();
+  const [openForm, setOpenForm] = useState(false);
+  const [personaId, setPersonaId] = useState("");
+  const [name, setName] = useState("");
+  const staffable = (personas ?? []).filter(
+    (p) => p.enabled && (p.team === "worker" || p.team === "reviewer"),
+  );
+  if (!openForm) {
+    return (
+      <button
+        className="rail-team-row rail-add-member"
+        data-testid="team-add-member"
+        onClick={() => {
+          setOpenForm(true);
+          setPersonaId(staffable[0]?.id || "");
+        }}
+      >
+        <span className="team-hash">+</span>
+        <span className="rail-team-name">{t("Add member")}</span>
+      </button>
+    );
+  }
+  return (
+    <div className="rail-add-form" data-testid="team-add-form">
+      <select
+        className="rail-add-select"
+        value={personaId}
+        onChange={(e) => setPersonaId(e.target.value)}
+        aria-label={t("Coworker persona")}
+      >
+        {staffable.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name || p.id}
+            {p.team === "reviewer" ? ` · ${t("reviewer")}` : ""}
+          </option>
+        ))}
+      </select>
+      <input
+        className="rail-add-input"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={t("call name (optional)")}
+        aria-label={t("Call name (optional)")}
+      />
+      <div className="rail-add-actions">
+        <button
+          className="rail-mini-btn"
+          disabled={!personaId}
+          data-testid="team-add-submit"
+          onClick={() => {
+            onAdd(personaId, name.trim());
+            setName("");
+            setOpenForm(false);
+          }}
+        >
+          {t("Add")}
+        </button>
+        <button className="rail-mini-btn" onClick={() => setOpenForm(false)}>
+          {t("Cancel")}
+        </button>
+      </div>
+    </div>
+  );
 }

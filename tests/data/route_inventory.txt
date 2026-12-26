@@ -111,6 +111,7 @@ GET	/v1/subagents/tokens	list_tokens
 POST	/v1/subagents/tokens	mint_token
 POST	/v1/subagents/tokens/revoke	revoke_token
 GET	/v1/subagents/admin/jobs	admin_jobs
+POST	/v1/subagents/admin/jobs/{job_id}/cancel	admin_cancel_job
 GET	/v1/memory	memory
 POST	/v1/memory	add_memory
 GET	/v1/memory/settings	memory_settings

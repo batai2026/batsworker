@@ -164,6 +164,14 @@ async def _on_interrupt(sock: _SessionSocket, message: dict) -> None:
     sock.engine.request_interrupt()
 
 
+async def _on_subagent_cancel(sock: _SessionSocket, message: dict) -> None:
+    # P0 runtime: stop ONE in-flight subagent run (the card's ✕) — the parent turn
+    # keeps going; the cancelled run emits subagent_finished (status cancelled).
+    run_id = message.get("run_id")
+    if isinstance(run_id, str) and run_id:
+        sock.engine.cancel_subagent(run_id)
+
+
 async def _on_retry(sock: _SessionSocket, message: dict) -> None:
     # Re-run after a provider error (engine guards on the error-notice tail, so a stray
     # frame is a no-op that still ends with turn_done).
@@ -361,6 +369,7 @@ FRAME_HANDLERS: dict[str, Callable[[_SessionSocket, dict], Awaitable[None]]] = {
     "question_response": _on_question_response,
     "allow_anyway": _on_allow_anyway,
     "interrupt": _on_interrupt,
+    "subagent_cancel": _on_subagent_cancel,
     "retry": _on_retry,
     "set_mode": _on_set_mode,
     "set_model": _on_set_model,

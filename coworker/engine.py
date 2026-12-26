@@ -376,6 +376,15 @@ class TurnEngine:
         finally:
             cancel_wait.cancel()
 
+    def cancel_subagent(self, run_id: str) -> bool:
+        """Cancel ONE in-flight subagent run (the transcript card's ✕). Thread-safe
+        via the host's run registry; the run's stream exits and a subagent_finished
+        event (status cancelled) closes the card. Returns True if the run was found."""
+        host = getattr(self, "subagent_host", None)
+        if host is None:
+            return False
+        return host.cancel(run_id)
+
     def queue_steering(
         self, text: str, source: Optional[dict[str, Any]] = None
     ) -> None:

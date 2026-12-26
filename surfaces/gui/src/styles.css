@@ -662,6 +662,17 @@ button.btn.danger { color: var(--accent); }
 .rail-team-item { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .rail-team-open { font-size: 11px; color: var(--accent); opacity: 0; flex: none; }
 .rail-chat-row .rail-team-name { font-weight: 500; color: var(--muted); }
+/* Dynamic staffing (P2): role badge, remove affordance, inline add-member form. */
+.rail-team-row-main { display: flex; gap: 9px; align-items: center; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; text-align: left; }
+.rail-team-row-main:hover .rail-team-open { opacity: 1; }
+.team-role-badge { font-size: 10px; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 7px; padding: 0 5px; flex: none; }
+.team-remove-btn { flex: none; color: var(--faint); }
+.team-remove-btn:hover { color: var(--accent); }
+.rail-add-member .rail-team-name { font-weight: 500; color: var(--muted); }
+.rail-add-form { display: flex; flex-direction: column; gap: 6px; padding: 6px; }
+.rail-add-select, .rail-add-input { width: 100%; font: inherit; font-size: 12px; color: var(--ink); background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; outline: none; }
+.rail-add-select:focus, .rail-add-input:focus { border-color: var(--accent); }
+.rail-add-actions { display: flex; gap: 6px; }
 .rail-muted { font-size: 12px; color: var(--faint); line-height: 1.45; overflow-wrap: anywhere; }
 .rail-error { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; }
 .rail-todo-list { display: flex; flex-direction: column; gap: 9px; }

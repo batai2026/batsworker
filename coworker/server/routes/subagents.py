@@ -169,4 +169,14 @@ def build_subagents_router(manager: SessionManager) -> APIRouter:
         jobs = manager.subagent_service().list_jobs(None, status=status)
         return {"jobs": [_public(j) for j in jobs]}
 
+    # Local admin cancel: the settings UI cancels any job (the bearer route above
+    # is ownership-scoped for external callers; `entry=None` is the admin pass).
+    @router.post("/v1/subagents/admin/jobs/{job_id}/cancel")
+    def admin_cancel_job(job_id: str):
+        svc = manager.subagent_service()
+        job = svc.cancel(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        return _public(job)
+
     return router

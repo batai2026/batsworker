@@ -8,7 +8,7 @@
 //    only: Mark done / Request changes… (review), Remove (queued), Reopen.
 // Both render the same Board data App owns; mutations go through the /board
 // endpoints and act as the USER.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Board, BoardItem, BoardItemDetail, BoardTimelineEvent } from "../api";
 import { Icon } from "./Icon";
 
@@ -142,6 +142,11 @@ export function BoardOverlay({
 }) {
   const [detail, setDetail] = useState<BoardItemDetail | null>(null);
   const [showFinished, setShowFinished] = useState(false);
+  // Last-clicked wins: `move` refetches the transitioned item 350ms after a
+  // transition, so a slow response can otherwise land AFTER the user already
+  // opened another item and clobber the pane back (seen as the detail showing a
+  // different item than the selected row). Stale responses are dropped.
+  const openItemGen = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -152,8 +157,9 @@ export function BoardOverlay({
 
   const openItem = async (id: number) => {
     if (!loadItem) return;
+    const gen = ++openItemGen.current;
     const loaded = await loadItem(id);
-    if (!("error" in loaded)) setDetail(loaded);
+    if (!("error" in loaded) && gen === openItemGen.current) setDetail(loaded);
   };
   useEffect(() => {
     if (initialItem != null) void openItem(initialItem);
@@ -162,8 +168,16 @@ export function BoardOverlay({
 
   const move = async (item: number, to: string, comment?: string) => {
     onTransition?.(item, to, comment);
-    // the pane refreshes on the next tick so the transition's board refetch lands first
-    if (detail?.id === item) setTimeout(() => void openItem(item), 350);
+    // the pane refreshes on the next tick so the transition's board refetch lands
+    // first — but only while the user is still looking at THIS item. If they
+    // opened another one in the meantime, the delayed refetch must not clobber
+    // the newer selection (its response would land after and replace the pane).
+    if (detail?.id === item) {
+      const gen = openItemGen.current;
+      setTimeout(() => {
+        if (openItemGen.current === gen) void openItem(item);
+      }, 350);
+    }
   };
   const addNote = async (item: number, body: string) => {
     await onComment?.(item, body);

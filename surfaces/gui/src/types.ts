@@ -153,6 +153,8 @@ export type Item =
       summary?: string;
       verdict?: string;
       durationMs?: number;
+      // Set after the user clicks ✕ while the cancel frame is in flight.
+      cancelling?: boolean;
     }
   | {
       kind: "approval";

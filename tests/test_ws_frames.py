@@ -83,6 +83,7 @@ ACCEPTED = [
     ("question_response", {"answer": "yes"}),
     ("allow_anyway", {"name": "shell", "arguments": {"command": "ls"}}),
     ("interrupt", {}),
+    ("subagent_cancel", {"run_id": "r1"}),
     ("set_mode", {"mode": "interactive"}),
     ("set_model", {"model": "gpt-5.6-sol"}),
 ]

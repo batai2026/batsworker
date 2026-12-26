@@ -344,6 +344,9 @@ class PersonaRegistry:
                 "default": e.id == self.default_id(),
                 "ships": e.ships,
                 "group": e.group,
+                # Team eligibility (P2 staffing UI): "lead"|"worker"|"reviewer"|None —
+                # the rail's add-member dropdown filters on worker/reviewer.
+                "team": e.manifest.team if e.manifest else None,
                 "version": e.manifest.version if e.manifest else "",
                 "installed_at": self._installed_meta.get(e.id, {}).get("installed_at", ""),
             }
