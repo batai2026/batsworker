@@ -541,6 +541,17 @@ class SubagentRunner:
                 summary = summary[:max_chars]
 
         duration_ms = int((time.monotonic() - started) * 1000)
+        # Handoff facts for the PARENT session: the files this child run created (so
+        # the parent's provenance/fetch-then-execute checks see them) and the tokens
+        # it consumed (so the parent's session budget counts them).
+        try:
+            child_files = engine.provenance_snapshot()
+        except Exception:
+            child_files = {}
+        try:
+            child_tokens = int(engine.session_tokens)
+        except Exception:
+            child_tokens = 0
 
         ok = outcome == "done" and engine_status == "completed" and bool(summary.strip())
         result: dict[str, Any] = {
@@ -555,7 +566,8 @@ class SubagentRunner:
             "tests": tests,
             "findings": findings,
             "artifacts": artifacts,
-            "usage": {"duration_ms": duration_ms},
+            "usage": {"duration_ms": duration_ms, **({"tokens": child_tokens} if child_tokens else {})},
+            "files": child_files,
         }
         if verdict is not None:
             result["verdict"] = verdict
@@ -585,6 +597,8 @@ class SubagentRunner:
                     "summary": result.get("summary", "")[:500],
                     "duration_ms": duration_ms,
                     "verdict": verdict,
+                    **({"tokens": child_tokens} if child_tokens else {}),
+                    **({"files": child_files} if child_files else {}),
                 },
             )
         )

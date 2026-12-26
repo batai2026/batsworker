@@ -385,6 +385,40 @@ class TurnEngine:
             return False
         return host.cancel(run_id)
 
+    @property
+    def session_tokens(self) -> int:
+        """Total tokens this session has consumed (parent turns + absorbed child runs)."""
+        return self._session_tokens
+
+    def provenance_snapshot(self) -> dict[str, str]:
+        """path → origin kind for every file this session created (subagent handoff)."""
+        return self._agent_files.snapshot()
+
+    def _absorb_subagent_result(self, data: dict[str, Any]) -> None:
+        """A finished CHILD run hands its parent two facts: the files it created (so
+        the fetch-then-execute floor and reviewer provenance see them in the PARENT
+        session) and the tokens it consumed (so the session budget counts them)."""
+        files = data.get("files")
+        if isinstance(files, dict) and files:
+            try:
+                self._agent_files.adopt(
+                    {str(k): str(v) for k, v in files.items()}, step=self._step
+                )
+            except Exception:
+                # Boundary: provenance degradation is reported by its consumers by
+                # design; it must never break the parent turn.
+                pass
+        tokens = data.get("tokens")
+        if isinstance(tokens, (int, float)) and tokens > 0:
+            self._session_tokens += int(tokens)
+            if self.budget is not None:
+                try:
+                    self.budget.record(int(tokens))
+                except Exception:
+                    # Boundary: budget recording failures are degraded at the per-turn
+                    # record site too (same try/except pattern above).
+                    pass
+
     def queue_steering(
         self, text: str, source: Optional[dict[str, Any]] = None
     ) -> None:
@@ -473,6 +507,10 @@ class TurnEngine:
                 yield event
                 if subagent_host is not None:
                     for se in subagent_host.drain_events():
+                        # A finished child hands its facts to the parent session:
+                        # created files → provenance, tokens → the session budget.
+                        if getattr(se, "phase", "") == "finished":
+                            self._absorb_subagent_result(getattr(se, "data", {}) or {})
                         yield _subagent_event(se)
         finally:
             cp = getattr(self, "checkpoints", None)

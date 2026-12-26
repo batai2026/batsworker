@@ -280,3 +280,15 @@ class SessionFiles:
             if best is None or candidate.origin.step > best.origin.step:
                 best = candidate
         return best
+
+    def snapshot(self) -> dict[str, str]:
+        """path (resolved) → origin kind, for a finished CHILD run to hand its parent."""
+        return {path: origin.kind for path, origin in self._files.items()}
+
+    def adopt(self, files: dict[str, str], *, step: int) -> None:
+        """Merge a finished CHILD run's created-file records into the PARENT session.
+        Files the child created must count as agent-created here, or the fetch-then-
+        execute floor and the reviewer's provenance check miss them (the parent turn
+        may run a file the subagent wrote or downloaded)."""
+        for path, kind in files.items():
+            self._files[resolve(path, self.root)] = Origin(step=step, kind=kind)

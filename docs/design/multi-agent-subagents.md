@@ -390,8 +390,43 @@ P2 已落地：动态团队扩缩容 + 自定义子智能体角色模板（随 p
 
 ### 16.4 收敛与遗留
 
-1. GUI 未加团队成员管理界面（REST/lead 工具已可用）；看板/团队面板的“添加成员”入口留待 UI 迭代。
+1. GUI 未加团队成员管理界面（REST/lead 工具已可用）；看板/团队面板的“添加成员”入口留待 UI 迭代。（后续已在 §17 补齐）
 2. 移除成员会删除预生成会话（含其 Inbox 项清理）；worker 会话的 workspace 为 lead 真实项目目录，`delete_session` 的 scratch 清理不会触及。
 3. §12 其余项（pipeline/review loop 一等编排、跨团队协作、人工审批节点、非编码角色）仍按后续排期。
+
+## 17. 引擎侧小遗留：子智能体 provenance 与 token 用量回流（落地）
+
+P2 §16.4 之外的引擎侧收尾：子智能体（P0 runtime）完成的运行此前只返回报告文本，
+**它创建/下载的文件不进父会话的 provenance 记录**（父回合随后执行该文件时，取证链与
+fetch-then-execute 地板看不到它），**它消耗的 token 也不计入父会话用量**（预算与上下文指标少计）。
+本轮把这两类事实从子运行回传并吸收进父 `TurnEngine`。
+
+### 17.1 数据流
+
+| 层 | 改动 |
+|---|---|
+| `coworker/provenance.py` | `SessionFiles.snapshot() -> {resolved_path: origin_kind}`；`SessionFiles.adopt(files, step=)` 把子运行记录并入父会话（更新优先，后写覆盖）；`Origin`/`WRITTEN`/`DOWNLOADED` 词汇不变 |
+| `coworker/agents/subagent_runtime.py` | 子运行收尾时取子引擎的 `provenance_snapshot()` 与 `session_tokens`，放入 `result["files"]`、`result["usage"]["tokens"]`，并随 `phase="finished"` 的 `SubagentEvent.data` 一起发出（仅非空时携带，不扰旧断言） |
+| `coworker/engine.py` | 公开 `TurnEngine.session_tokens` 属性与 `provenance_snapshot()`；新增 `_absorb_subagent_result(data)`：把 `files` 的 `adopt(...)` 记入父 `_agent_files`（`step=self._step`），把 `tokens` 加到 `_session_tokens` 并经 `budget.record(...)` 记账（与 per-turn 记录同一 try/except 边界）；在 `run()` 的事件循环中，每 `drain` 到 `phase == "finished"` 的 `SubagentEvent` 先吸收再 `yield _subagent_event(se)` |
+
+### 17.2 语义要点
+
+- **失败/超时/取消的子运行也回传已产生的 facts**：`child_files` / `child_tokens` 在 `result` 构建前取（`engine.provenance_snapshot()`、`engine.session_tokens` 的当前值），不依赖 `ok`；子运行已写入并产生的 tokens 真实存在，必须计入。
+- **不泄漏给模型**：`files` 与 `tokens` 仅用于回传/记账；`subagent_finished` 事件到 GUI 的 `useSessionConnect` 只取既有字段（`status/summary/verdict/duration_ms`），不展示路径。
+- **失败安全**：`adopt`、`budget.record` 均包在 `try/except`（与 engine 既有边界注释一致）；子引擎未构造/参数异常时 `child_files={}`、`child_tokens=0`。
+- **没有 provenance 自污染**：`adopt` 只把子记录合进父表，不改变子引擎自身记录；`step` 取父当前步，保证 `Match.steps_ago` 语义（“刚创建”）。
+
+### 17.3 验证结果
+
+- `pytest tests/test_subagent_runtime.py -q`：**15 passed**（新增 `test_runner_hands_back_files_and_tokens`：写文件子运行 → `result["files"]` 与 `usage["tokens"]` 非空、`finished` 事件携带同样字段；新增 `test_parent_engine_absorbs_child_handoff`：父 `TurnEngine._absorb_subagent_result` 后 `session_tokens` 增加、`provenance_snapshot()` 可见子创建文件）。
+- 回归：`pytest tests/test_provenance.py tests/test_engine.py tests/test_budget.py tests/test_token_usage.py tests/test_subagent.py tests/test_subagent_jobs.py tests/test_approval_integrity.py -q`：**103 passed**。
+- `ruff check coworker/engine.py coworker/provenance.py coworker/agents/subagent_runtime.py tests/test_subagent_runtime.py`：**All checks passed**。
+- `python tools/typecheck.py`：无新增类型错误（ratchet 通过）。
+
+### 17.4 收敛与遗留
+
+1. `test_subagent_runtime.py` 的 `_text_turn`/`_tool_turn` 现在附带 `TokenUsage`（此前为 `None`），使 token 回流路径可测；断言 `duration_ms` 等既有字段不受影响。
+2. 该 token 记账为**整数总 token 数**（input+output+cache_read+cache_write），不含 per-model 拆分的 sidecar；若要按模型归类消费，需要事件携带 per-model 明细（本轮未做）。
+3. 子运行创建文件写入父 `SessionFiles` 后，父引擎的 read-before-write 仅按父自身的 read 记录判断（子读过的文件父不自动视为已读）——`adopt` 只合并“创建” provenance，不合并读记录，避免越权改写子运行的读上下文。
 
 

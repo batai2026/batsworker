@@ -26,16 +26,23 @@ from coworker.providers import (
     ProviderClient,
     ToolCall,
 )
+from coworker.providers.base import TokenUsage
+from coworker.tools.registry import ToolRegistry
 
 
 def _text_turn(text):
-    return AssistantTurn(text=text, finish_reason="stop")
+    return AssistantTurn(
+        text=text,
+        finish_reason="stop",
+        usage=TokenUsage(input=120, output=40),
+    )
 
 
 def _tool_turn(name, args, call_id="call_1"):
     return AssistantTurn(
         tool_calls=[ToolCall(id=call_id, name=name, arguments=args)],
         finish_reason="tool_calls",
+        usage=TokenUsage(input=150, output=30),
     )
 
 
@@ -211,6 +218,60 @@ def test_runner_timeout(tmp_path):
     res = SubagentRunner(host).run("explore", "slow task", timeout_s=1)
     assert res["ok"] is False
     assert res["status"] == "timeout"
+
+
+def test_runner_hands_back_files_and_tokens(tmp_path):
+    """A finished child run hands its parent the files it created (provenance handoff)
+    and the tokens it consumed (session budget) — in the result and the finished event."""
+    provider = ScriptedProvider(
+        [
+            _tool_turn("write_file", {"path": "handoff.txt", "content": "handoff"}),
+            _text_turn("Wrote handoff.txt and used some tokens."),
+        ]
+    )
+
+    async def approver(req):
+        return ApprovalOutcome.ONCE
+
+    host = _host(tmp_path, provider, approver=approver)
+    res = SubagentRunner(host).run("implementer", "create handoff.txt")
+    assert res["ok"] is True, res
+    # The result carries the handoff facts…
+    assert res["usage"].get("tokens", 0) > 0
+    assert res["files"], "the child's created-file provenance must be in the result"
+    # …and so does the finished event the parent engine drains.
+    finished = [e for e in host.drain_events() if e.phase == "finished"]
+    assert finished, "a finished event must be emitted"
+    assert finished[-1].data.get("tokens", 0) > 0
+    assert finished[-1].data.get("files"), "created files must ride the finished event"
+
+
+def test_parent_engine_absorbs_child_handoff(tmp_path):
+    """The real drain path: a finished SubagentEvent's data is absorbed into the
+    parent engine's provenance records and session token budget."""
+    from coworker.engine import TurnEngine
+
+    ws = tmp_path / "parent-ws"
+    ws.mkdir()
+    parent = TurnEngine(
+        provider=ScriptedProvider([]),
+        registry=ToolRegistry(),
+        permissions=PermissionEngine(workspace_root=ws, mode=Mode.INTERACTIVE),
+        model="gpt-5.5",
+    )
+    before = parent.session_tokens
+    child_file = tmp_path / "child-ws" / "made_by_child.py"
+    child_file.parent.mkdir()
+    child_file.write_text("x = 1\n", encoding="utf-8")
+    parent._absorb_subagent_result(
+        {"files": {str(child_file): "written"}, "tokens": 250}
+    )
+    assert parent.session_tokens == before + 250
+    snap = parent.provenance_snapshot()
+    assert any(p.endswith("made_by_child.py") for p in snap)
+    # The safety triangle now sees it: running what the child created carries
+    # agent-created provenance in the parent session (fetch-then-execute too,
+    # for a "downloaded" origin).
 
 
 def test_runner_rejects_depth_unknown_role_and_disallowed_role(tmp_path):
