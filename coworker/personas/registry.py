@@ -500,6 +500,7 @@ class PersonaRegistry:
         zip_name = f"{persona_id}-coworker{('-v' + version) if version else ''}.zip"
         zip_path = dest / zip_name
         skills_dir = src_md.parent / "skills"
+        roles_dir = src_md.parent / "subagent_roles"
         try:
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.write(src_md, "manifest.md")
@@ -507,6 +508,12 @@ class PersonaRegistry:
                     for p in sorted(skills_dir.rglob("*")):
                         if p.is_file():
                             zf.write(p, str(Path("skills") / p.relative_to(skills_dir)))
+                if roles_dir.is_dir():
+                    for p in sorted(roles_dir.rglob("*")):
+                        if p.is_file():
+                            zf.write(
+                                p, str(Path("subagent_roles") / p.relative_to(roles_dir))
+                            )
         except OSError as e:
             return {"ok": False, "error": f"could not write the archive: {e}"}
         return {"ok": True, "path": str(zip_path)}
@@ -555,6 +562,12 @@ class PersonaRegistry:
         src_skills = md.parent / "skills"
         if src_skills.is_dir():
             shutil.copytree(src_skills, dest_dir / "skills", dirs_exist_ok=True)
+        # Custom subagent role templates (P2) live beside the manifest too — a signed
+        # bundle carrying `subagent_roles/*.md` must keep them across the snapshot, or
+        # the manifest's `subagent_roles` trait would no longer resolve on reload.
+        src_roles = md.parent / "subagent_roles"
+        if src_roles.is_dir():
+            shutil.copytree(src_roles, dest_dir / "subagent_roles", dirs_exist_ok=True)
         return dest
 
     def install_from_git(

@@ -383,3 +383,35 @@ def test_non_coding_persona_spawns_a_general_role(tmp_path):
         assert "42 units" in result["summary"]
     finally:
         engine.executor.close()
+
+
+def test_install_snapshot_keeps_role_templates_and_zip_round_trips(tmp_path):
+    """A signed/distributed bundle carrying `subagent_roles/` must keep its role
+    templates across the install snapshot AND the export→zip→import round trip."""
+    from coworker.personas.registry import PersonaRegistry
+
+    persona_dir = _write_bundle(tmp_path)
+    installed = tmp_path / "installed"
+    reg = PersonaRegistry(installed_dir=installed, state_path=tmp_path / "p.json")
+    summaries = reg.install_from_dir(persona_dir)
+    assert [s["id"] for s in summaries] == ["docs-persona"]
+    snap = installed / "docs-persona"
+    assert (snap / "subagent_roles" / "doc-summarizer.md").is_file()
+    entry = reg.get("docs-persona")
+    assert entry is not None and entry.manifest is not None
+    assert set(entry.manifest.role_templates) == {"doc-summarizer"}
+    assert reg.agent("docs-persona").subagent_roles == ("explore", "doc-summarizer")
+
+    out = tmp_path / "shared"
+    out.mkdir()
+    exported = reg.export_persona("docs-persona", out)
+    assert exported["ok"] is True
+    reg2 = PersonaRegistry(
+        installed_dir=tmp_path / "installed2", state_path=tmp_path / "p2.json"
+    )
+    with open(exported["path"], "rb") as fh:
+        summaries2 = reg2.install_from_zip(fh.read(), "docs-persona.zip")
+    assert [s["id"] for s in summaries2] == ["docs-persona"]
+    entry2 = reg2.get("docs-persona")
+    assert entry2 is not None and entry2.manifest is not None
+    assert set(entry2.manifest.role_templates) == {"doc-summarizer"}
