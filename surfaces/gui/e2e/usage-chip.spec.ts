@@ -32,9 +32,12 @@ test("usage chip appears after a turn and opens the breakdown popover", async ({
   await expect(pop).toBeVisible();
   await expect(pop).toContainText("Context window");
   await expect(pop).toContainText("9.8k of 200k · 5%");
+  // Compaction awareness (P0): trigger = min(0.8 × 200k, 250k) = 160k — the popover
+  // says how far away it is and draws the threshold tick on the bar.
+  await expect(pop).toContainText("Auto-compact at 160k — 150k tokens to go");
+  await expect(pop.getByTestId("usage-threshold-tick-popover")).toHaveCount(1);
   await expect(pop).not.toContainText("Session totals");
   await expect(pop).not.toContainText("Uncached input");
-  await expect(pop).not.toContainText("tokens");
 
   // Context is a level, not a sum — a second identical turn leaves the chip unchanged.
   // The scrim click closes the popover.
@@ -91,4 +94,7 @@ test("Settings toggle turns the context bar on; default is the in-context number
   await expect(bar).toBeVisible({ timeout: 10_000 });
   await expect(bar).not.toContainText("9.8k");
   await expect(bar).toHaveAttribute("title", /Context window 5% full/);
+  // the meter marks the auto-compaction trigger (160k of the 200k window)
+  await expect(bar).toHaveAttribute("title", /auto-compact at 160k tokens/);
+  await expect(bar.getByTestId("usage-threshold-tick")).toHaveCount(1);
 });

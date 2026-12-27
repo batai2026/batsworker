@@ -17,7 +17,7 @@ import {
 import type { Attachment, Item } from "./types";
 import { fullPersonaName, isProjectScoped } from "./personaScope";
 import { baseName } from "./paths";
-import { emptyUsage } from "./usage";
+import { DEFAULT_COMPACTION_POLICY, emptyUsage, type CompactionPolicy } from "./usage";
 import { streamMode } from "./streamGate";
 import { InboxItemCard } from "./components/InboxItemCard";
 import { chooseFolder, isTauri, platformOS, startWindowDrag } from "./tauri";
@@ -128,6 +128,9 @@ export function App() {
   // {full model id → context window in tokens} from the curated matrix (verified only);
   // drives the composer usage chip's context-fill meter.
   const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({});
+  // Auto-compaction policy from /v1/settings (server defaults 0.8 / 250k): the usage
+  // meter marks the trigger token count and warns once reached.
+  const [compaction, setCompaction] = useState<CompactionPolicy>(DEFAULT_COMPACTION_POLICY);
   // Settings: show the composer's context-window fill bar. OFF by default (owner ask),
   // so an older backend without the field also shows the session total.
   // UI preferences (contextBar / surfaces / mode / following / searchOpen) live in
@@ -304,6 +307,10 @@ export function App() {
         setModels(s.models || []);
         setModelLabels(s.model_labels || {});
         setModelContextWindows(s.model_context_windows || {});
+        setCompaction({
+          threshold_pct: s.compaction_threshold_pct ?? DEFAULT_COMPACTION_POLICY.threshold_pct,
+          cap_tokens: s.compaction_cap_tokens ?? DEFAULT_COMPACTION_POLICY.cap_tokens,
+        });
         setContextBar(s.context_bar === true);
         setModelReady(s.model_ready);
         if (s.surfaces) setSurfaces(s.surfaces);
@@ -1255,6 +1262,7 @@ export function App() {
               usage={usage}
               contextWindow={modelContextWindows[model]}
               contextBar={contextBar}
+              compaction={compaction}
               reviewerPaused={reviewerPaused}
               placeholder={
                 agent === "code"

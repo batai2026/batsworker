@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { addTurnUsage, emptyUsage, formatTokens, totalTokens, usageFromMessages } from "./usage";
+import {
+  addTurnUsage,
+  contextLevel,
+  emptyUsage,
+  formatTokens,
+  tokensToCompaction,
+  totalTokens,
+  triggerPercent,
+  triggerTokens,
+  usageFromMessages,
+} from "./usage";
 
 const turn = (over: Record<string, unknown> = {}) => ({
   model: "anthropic:claude-fable-5",
@@ -74,5 +84,43 @@ describe("totalTokens / formatTokens", () => {
     expect(formatTokens(982_000)).toBe("982k");
     expect(formatTokens(1_240_000)).toBe("1.24M");
     expect(formatTokens(NaN)).toBe("0");
+  });
+});
+
+describe("compaction awareness", () => {
+  it("computes the trigger as min(threshold_pct × window, cap_tokens)", () => {
+    // 200k window × 0.8 = 160k (below the 250k cap)
+    expect(triggerTokens(200_000, { threshold_pct: 0.8, cap_tokens: 250_000 })).toBe(160_000);
+    // 1M window: the cap binds (250k), matching coworker/compaction.py
+    expect(triggerTokens(1_000_000, { threshold_pct: 0.8, cap_tokens: 250_000 })).toBe(250_000);
+    // server defaults when no policy is passed
+    expect(triggerTokens(200_000)).toBe(160_000);
+    // no known window → no trigger
+    expect(triggerTokens(undefined)).toBeNull();
+    expect(triggerTokens(0)).toBeNull();
+  });
+
+  it("places the trigger as a percentage of the window (tick position)", () => {
+    expect(triggerPercent(200_000)).toBeCloseTo(80);
+    // the cap pulls the tick down on a large window
+    expect(triggerPercent(1_000_000)).toBeCloseTo(25);
+    expect(triggerPercent(undefined)).toBeNull();
+  });
+
+  it("levels the meter: ok below the trigger, warn at it, danger at 95%", () => {
+    const window = 200_000;
+    expect(contextLevel(100_000, window)).toBe("ok");
+    expect(contextLevel(159_999, window)).toBe("ok");
+    expect(contextLevel(160_000, window)).toBe("warn");
+    expect(contextLevel(190_000, window)).toBe("danger"); // 95%
+    // without a window the meter is inert
+    expect(contextLevel(999_999, undefined)).toBe("ok");
+  });
+
+  it("reports tokens left before compaction, floored at zero", () => {
+    expect(tokensToCompaction(100_000, 160_000)).toBe(60_000);
+    expect(tokensToCompaction(160_000, 160_000)).toBe(0);
+    expect(tokensToCompaction(200_000, 160_000)).toBe(0);
+    expect(tokensToCompaction(100_000, null)).toBeNull();
   });
 });

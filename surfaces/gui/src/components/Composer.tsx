@@ -3,7 +3,15 @@ import type { Attachment, SessionUsage } from "../types";
 import { isPdfFile, readFile } from "../attach";
 import { ProjectBindMenu } from "./ProjectBindMenu";
 import { getSettings, inspectPdf, sessionSkills, type SessionSkillRow } from "../api";
-import { formatTokens, totalTokens } from "../usage";
+import {
+  contextLevel,
+  formatTokens,
+  tokensToCompaction,
+  totalTokens,
+  triggerPercent,
+  triggerTokens,
+  type CompactionPolicy,
+} from "../usage";
 import { useI18n, type MessageKey } from "../i18n";
 import { Dropdown, type Option } from "./Dropdown";
 import { Icon } from "./Icon";
@@ -130,6 +138,9 @@ interface Props {
   contextWindow?: number;
   // Settings toggle (default off): true shows the fill bar instead of the session total.
   contextBar?: boolean;
+  // Auto-compaction policy (server settings): the meter marks the trigger token count
+  // (min(threshold_pct × window, cap_tokens)) and warns once it is reached.
+  compaction?: CompactionPolicy;
   // §8.4 breaker tripped this turn: the mode chip says so quietly until the turn ends
   // or an ask_user answer resets the streak.
   reviewerPaused?: boolean;
@@ -706,6 +717,7 @@ export function Composer(props: Props) {
               usage={props.usage}
               contextWindow={props.contextWindow}
               contextBar={props.contextBar}
+              compaction={props.compaction}
               model={props.model}
               modelLabels={props.modelLabels}
             />
@@ -810,12 +822,14 @@ function UsageChip({
   usage,
   contextWindow,
   contextBar,
+  compaction,
   model,
   modelLabels,
 }: {
   usage: SessionUsage;
   contextWindow?: number;
   contextBar?: boolean;
+  compaction?: CompactionPolicy;
   model: string;
   modelLabels?: Record<string, string>;
 }) {
@@ -826,6 +840,16 @@ function UsageChip({
     : null;
   // Settings can hide the bar; without a known window there is nothing to fill either.
   const showBar = pct !== null && contextBar === true;
+  // Auto-compaction awareness: the trigger token count (mirrors the engine's rule),
+  // its position on the meter, and the level that colours the fill.
+  const trigger = triggerTokens(contextWindow, compaction);
+  const tickPct = triggerPercent(contextWindow, compaction);
+  const level = contextLevel(usage.context, contextWindow, compaction);
+  const toCompaction = tokensToCompaction(usage.context, trigger);
+  const barTone =
+    level === "danger" ? "bg-danger" : level === "warn" ? "bg-warnInk" : "bg-accent";
+  const hintTone =
+    level === "danger" ? "text-danger" : level === "warn" ? "text-warnInk" : "text-faint";
   // Release hold (owner call 2026-08-24): cumulative session totals need more vetting
   // before they ship — cache-read sums across turns read like a bill. Until then the
   // chip and popover speak context-window only. Flip this to restore the breakdown.
@@ -856,20 +880,33 @@ function UsageChip({
                 pct,
                 used: formatTokens(usage.context),
                 total: formatTokens(contextWindow as number),
-              })
+              }) +
+              (trigger !== null
+                ? ` · ${t("auto-compact at {n} tokens", { n: formatTokens(trigger) })}`
+                : "")
             : t("In context now: {n} tokens", { n: formatTokens(usage.context) })
         }
         data-testid="usage-chip"
       >
         {/* The bar is the context-window fill. With totals on release hold, the numeric
             fallback is the in-context size — the one figure we trust — never the
-            cumulative session total. */}
+            cumulative session total. The tick marks where the engine auto-compacts. */}
         {showBar ? (
-          <span className="w-12 h-1.5 rounded-full bg-line overflow-hidden" aria-hidden="true">
+          <span
+            className="relative w-12 h-1.5 rounded-full bg-line overflow-hidden"
+            aria-hidden="true"
+          >
             <span
-              className="block h-full bg-accent transition-all"
+              className={"block h-full transition-all " + barTone}
               style={{ width: `${Math.max(pct as number, 4)}%` }}
             />
+            {tickPct !== null && (
+              <span
+                className="absolute top-0 bottom-0 w-px bg-ink/60"
+                style={{ left: `${tickPct}%` }}
+                data-testid="usage-threshold-tick"
+              />
+            )}
           </span>
         ) : (
           <span className="tabular-nums">
@@ -890,15 +927,35 @@ function UsageChip({
                 <div className="text-[11px] uppercase tracking-[0.06em] text-faint font-semibold mb-1">
                   {t("Context window")}
                 </div>
-                <div className="h-1.5 rounded-full bg-line overflow-hidden">
+                <div className="relative h-1.5 rounded-full bg-line overflow-hidden">
                   <div
-                    className="h-full bg-accent transition-all"
+                    className={"h-full transition-all " + barTone}
                     style={{ width: `${pct}%` }}
                   />
+                  {tickPct !== null && (
+                    <span
+                      className="absolute top-0 bottom-0 w-px bg-ink/60"
+                      style={{ left: `${tickPct}%` }}
+                      data-testid="usage-threshold-tick-popover"
+                    />
+                  )}
                 </div>
                 <div className="mt-1 text-[12px] text-muted tabular-nums">
                   {formatTokens(usage.context)} {t("of")} {formatTokens(contextWindow)} · {pct}%
                 </div>
+                {trigger !== null && (
+                  <div
+                    className={"mt-1 text-[12px] tabular-nums " + hintTone}
+                    data-testid="usage-compaction-hint"
+                  >
+                    {toCompaction !== null && toCompaction > 0
+                      ? t("Auto-compact at {trigger} — {left} tokens to go", {
+                          trigger: formatTokens(trigger),
+                          left: formatTokens(toCompaction),
+                        })
+                      : t("Auto-compact threshold reached — the next round-trip compacts")}
+                  </div>
+                )}
               </div>
             ) : usage.context > 0 ? (
               <div className="mb-2.5 text-[12px] text-muted tabular-nums">

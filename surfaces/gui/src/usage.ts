@@ -73,3 +73,70 @@ export function formatTokens(n: number): string {
   const m = n / 1_000_000;
   return (m < 100 ? m.toFixed(2).replace(/\.?0+$/, "") : String(Math.round(m))) + "M";
 }
+
+// -- Context-window compaction awareness --------------------------------------
+// The engine auto-compacts when the prompt-side total reaches
+// min(threshold_pct × context window, cap_tokens) (coworker/compaction.py).
+// The chip draws that trigger as a tick on the meter and warns once it is hit.
+
+export interface CompactionPolicy {
+  threshold_pct: number;
+  cap_tokens: number;
+}
+
+export const DEFAULT_COMPACTION_POLICY: CompactionPolicy = {
+  threshold_pct: 0.8,
+  cap_tokens: 250_000,
+};
+
+/** The token count at which the engine would compact this session's context, or null
+ *  when the active model has no known window. Mirrors compaction.trigger_tokens. */
+export function triggerTokens(
+  contextWindow: number | undefined,
+  policy?: CompactionPolicy | null,
+): number | null {
+  if (!contextWindow || contextWindow <= 0) return null;
+  const pct =
+    policy && policy.threshold_pct > 0
+      ? policy.threshold_pct
+      : DEFAULT_COMPACTION_POLICY.threshold_pct;
+  const cap =
+    policy && policy.cap_tokens > 0
+      ? policy.cap_tokens
+      : DEFAULT_COMPACTION_POLICY.cap_tokens;
+  return Math.min(Math.round(pct * contextWindow), cap);
+}
+
+/** The trigger as a percentage of the window (the tick's position on the meter, 0–100). */
+export function triggerPercent(
+  contextWindow: number | undefined,
+  policy?: CompactionPolicy | null,
+): number | null {
+  const trigger = triggerTokens(contextWindow, policy);
+  if (trigger === null || !contextWindow) return null;
+  return Math.min(100, Math.max(0, (trigger / contextWindow) * 100));
+}
+
+export type ContextLevel = "ok" | "warn" | "danger";
+
+/** Meter status: warn once the compaction trigger is reached (the next round-trip
+ *  compacts), danger at 95% of the window. */
+export function contextLevel(
+  context: number,
+  contextWindow: number | undefined,
+  policy?: CompactionPolicy | null,
+): ContextLevel {
+  if (!contextWindow || contextWindow <= 0) return "ok";
+  if ((context / contextWindow) * 100 >= 95) return "danger";
+  const trigger = triggerTokens(contextWindow, policy);
+  return trigger !== null && context >= trigger ? "warn" : "ok";
+}
+
+/** Tokens still free before the engine would compact (0 once at/over the trigger). */
+export function tokensToCompaction(
+  context: number,
+  trigger: number | null,
+): number | null {
+  if (trigger === null || trigger <= 0) return null;
+  return Math.max(trigger - context, 0);
+}
