@@ -542,14 +542,26 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 | `researcher` | readonly | `files` + `search` | 本地资料调研：读/搜 workspace 材料，引用出处，不写文件 |
 | `writer` | workspace_write | `files` + `todo` | 文档/报告/公告写作：先读材料再落笔，主张必须有源；写需审批 |
 | `analyst` | workspace_write | `files` + `shell` | 数据分析：读数据文件、跑小脚本交叉验证、报告带可复现命令；不改源数据 |
+| `transcriber` | workspace_write | `voice` + `files` + `media` | 音频转写：转写音频（EGRESS，经配置的 OpenAI 兼容端点）并回写纪要/字幕；先 `inspect_media` 探格式 |
 
-- `GENERAL_ROLES = ("researcher", "writer", "analyst")`：与 `CODING_ROLES` 并行、不相交；
+- `GENERAL_ROLES = ("researcher", "writer", "analyst", "transcriber")`：与 `CODING_ROLES` 并行、不相交；
   `manifest` 的 `subagent_roles` 校验集 = CODING + GENERAL + 本包自定义模板 id（懒导入，
   保持 manifest→agents 循环断开）。
 - 三个角色用 `capability_ids` 声明工具（与自定义模板同路径）：catalog 的写地板、权限窄化、
   审批桥全部原样生效——`researcher` 在子引擎 PLAN 模式下写调用被硬阻断。
 - 内置 persona 开箱示例：`creator`（插件创作）启用 `subagent_roles: [researcher, writer]`——
   调研现有 bundle/目录 + 撰写文档，而不是误用代码探索者。
+- **新增两个 vetted catalog 能力**（平台封闭目录的正确扩展方式）：
+  - `media`（READ）：`inspect_media` —— 音频/图片/视频文件的纯本地元数据（WAV 时长/
+    采样率，PNG/GIF/JPEG 尺寸，mp3/ogg/flac/matroska 魔数；无法廉价解析的格式诚实降级），
+    纯标准库、零新依赖、零字节外发。
+  - `voice`（READ + EGRESS）：`transcribe_audio` —— 经配置的 OpenAI 兼容端点转写音频
+    （mp3/mp4/mpeg/mpga/m4a/wav/webm，≤25MB）。复用聊天 provider 的同一条 key 解析
+    （env → SecretStore `provider:openai`）、兼容端点 `base_url` 与 net-trust 证书链；
+    无 key 时 fail-closed。**设计上即出口**：音频内容上传到该端点——这是 catalog 里
+    唯一以“把用户内容送出机器”为目的的工具，风险类标注 EGRESS 并在工具描述与角色
+    提示词（“UPDATES THE CLOUD”）双重明示。桌面壳的听写是另一回事：whisper-rs 本地
+    录音不上传，与本工具无关。
 
 ### 20.2 改动文件
 
@@ -558,8 +570,12 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 | `coworker/agents/subagent_roles.py` | 三个通用角色的提示词 + ROLES 注册（capability_ids 声明）+ `GENERAL_ROLES` |
 | `coworker/personas/manifest.py` | `subagent_roles` 校验集加入 GENERAL_ROLES（懒导入 shim） |
 | `coworker/personas/builtin/creator/manifest.md` | `subagent_roles: [researcher, writer]` |
+| `coworker/tools/media.py`（新） | `inspect_media`：WAV/PNG/GIF/JPEG 元数据 + 魔数降级；路径安全与 read_file 同契约（workspace 相对 + roots + state-dir 拒绝） |
+| `coworker/tools/voice.py`（新） | `transcribe_audio`：OpenAI 兼容转写（格式/大小预检、无 key fail-closed、`base_url` 兼容网关、net-trust 证书） |
+| `coworker/catalog.py` | 新增 `media`（READ）与 `voice`（READ+EGRESS）两个 vetted 能力 |
 | `tests/test_custom_roles.py` | 5 项新测试 |
 | `tests/test_builtin_personas.py` | creator 断言补 `subagent_roles` |
+| `tests/test_media_voice.py`（新） | 14 项测试 |
 
 ### 20.3 验证结果
 
@@ -568,6 +584,10 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
   写地板；analyst 无 executor 时 shell 能力跳过；非编码 persona 的 manifest 声明通过、
   未知角色仍报错；creator traits 断言；端到端：analyst persona 的引擎 spawn `researcher`
   得到带出处报告且 allowed_roles 过滤生效）。
+- `pytest tests/test_media_voice.py -q`：**14 passed**（WAV/PNG 元数据、未知格式诚实降级、
+  路径安全含多 root 与 state 语义、EGRESS 风险类、无 key fail-closed、不支持格式/超大文件
+  拒绝、fake client 转写与 language 提示、transcriber 工具面、catalog expand、meeting persona
+  的 manifest 声明、端到端引擎 spawn transcriber）。
 - 回归：`pytest tests/test_subagent_runtime.py tests/test_subagent.py tests/test_subagent_jobs.py
   tests/test_persona_manifest.py tests/test_persona_registry.py tests/test_persona_loading.py -q`：
   **95 passed**。
@@ -577,8 +597,9 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 
 1. 通用角色用 catalog 既有能力组合（files/search/shell/todo），未新增 catalog 条目——平台
    能力目录保持封闭（OPE-93 语义）。
-2. 语音/富媒体任务（语音输入产出文字、音频转写子任务）仍按 §12 排期：catalog 目前无
-   语音能力条目，需要新的 vetted capability（麦克风/转写）后才能声明对应角色。
+2. 语音/富媒体任务：`media`/`voice` 能力与 `transcriber` 角色已在本节落地；视频内容理解
+   （需要 vision 类工具）与本地离线转写（不依赖云端端点）仍属后续——前者需要 vision 工具
+   面，后者需要打包本地转写运行时（如桌面壳的 whisper-rs）的服务端绑定。
 3. 自定义模板的签名分发（marketplace 渠道）仍按 §12 排期：模板随 persona bundle 走
    `signing.py` 签名体系的现状不变。
 

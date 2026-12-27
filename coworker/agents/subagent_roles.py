@@ -133,6 +133,22 @@ Rules:
 Your final message goes back to the agent that spawned you. Lead with the answer, then the \
 supporting numbers (tables where they help), the commands that produced them, and the caveats."""
 
+TRANSCRIBER_INSTRUCTIONS = """You are a transcription subagent working inside the user's \
+workspace folders. Turn audio files into usable text: `transcribe_audio` each file, then write \
+the transcript (and any requested summary/minutes/subtitles) to files in the workspace.
+
+Rules:
+- `transcribe_audio` UPDATES THE CLOUD: it uploads the audio to the configured OpenAI-compatible
+  endpoint. Only run it on audio the user asked you to transcribe — never on anything else.
+- If transcription fails (no key, unsupported format, size cap), report exactly that instead of
+  guessing at the content.
+- Save transcripts as plain text or markdown next to the source audio (or at the path the task
+  names), with speaker/section notes only when the audio itself supports them.
+- Inspect first when the format is unclear (`inspect_media`).
+
+Your final message goes back to the agent that spawned you. Say which files you transcribed, \
+where the transcripts were saved, their lengths, and anything that failed and why."""
+
 
 ROLES: dict[str, SubagentRole] = {
     "explore": SubagentRole(
@@ -204,13 +220,23 @@ ROLES: dict[str, SubagentRole] = {
         default_max_iterations=20,
         default_timeout_s=600,
     ),
+    "transcriber": SubagentRole(
+        name="transcriber",
+        description="Speech-to-text subagent: transcribes audio files (egress via the configured OpenAI endpoint) and writes the text back into the workspace.",
+        instructions=TRANSCRIBER_INSTRUCTIONS,
+        permission_profile="workspace_write",
+        toolset="custom",
+        capability_ids=("voice", "files", "media"),
+        default_max_iterations=16,
+        default_timeout_s=900,
+    ),
 }
 
 CODING_ROLES: tuple[str, ...] = ("explore", "implementer", "tester", "reviewer")
 # Knowledge-work roles a NON-coding persona can staff: the manifest validates
 # ``subagent_roles`` against CODING_ROLES + GENERAL_ROLES + the persona's bundled
 # templates, so a writing or analysis persona fans out to fits its work.
-GENERAL_ROLES: tuple[str, ...] = ("researcher", "writer", "analyst")
+GENERAL_ROLES: tuple[str, ...] = ("researcher", "writer", "analyst", "transcriber")
 DEFAULT_ROLES: tuple[str, ...] = ("explore",)
 
 

@@ -23,10 +23,12 @@ from .agents.base import AgentContext
 from .risk import RiskClass
 from .tools.files import file_tools
 from .tools.git import git_tools
+from .tools.media import media_tools
 from .tools.search import search_tools
 from .tools.shell import shell_tools
 from .tools.todo import todo_tools
 from .tools.security import security_tools
+from .tools.voice import voice_tools
 
 # Context prerequisites a capability may require, mapped to a predicate over AgentContext.
 _REQUIREMENTS: dict[str, Callable[[AgentContext], bool]] = {
@@ -163,6 +165,17 @@ def _egress(context: AgentContext) -> list:
     return request_egress_tool(default_policy())
 
 
+def _media(context: AgentContext) -> list:
+    """Read-only media inspection — pure standard library, fully local."""
+    return media_tools(str(context.workspace or ""), roots=context.roots)
+
+
+def _voice(context: AgentContext) -> list:
+    """Speech-to-text (egress): transcribe workspace audio via the configured
+    OpenAI-compatible endpoint."""
+    return voice_tools(str(context.workspace or ""), roots=context.roots)
+
+
 _CAPS: list[Capability] = [
     Capability(
         id="code_files",
@@ -236,6 +249,25 @@ _CAPS: list[Capability] = [
         build=_code_mode,
         requires=("workspace",),
         risk=(RiskClass.EXEC, RiskClass.WRITE_LOCAL),
+    ),
+    Capability(
+        id="media",
+        name="Media inspection",
+        description="Read-only metadata for audio/image/video files (duration, "
+        "dimensions, format) — fully local, no bytes leave the machine.",
+        build=_media,
+        requires=("workspace",),
+        risk=(RiskClass.READ,),
+    ),
+    Capability(
+        id="voice",
+        name="Speech-to-text",
+        description="Transcribe audio files through the configured OpenAI-compatible "
+        "endpoint — EGRESS: the audio is uploaded to that endpoint (fails closed "
+        "without an OpenAI key).",
+        build=_voice,
+        requires=("workspace",),
+        risk=(RiskClass.READ, RiskClass.EGRESS),
     ),
 ]
 

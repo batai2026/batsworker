@@ -280,7 +280,7 @@ def test_builtin_coding_roles_unaffected(tmp_path):
 def test_general_roles_exist_alongside_coding_roles():
     from coworker.agents.subagent_roles import GENERAL_ROLES
 
-    assert GENERAL_ROLES == ("researcher", "writer", "analyst")
+    assert GENERAL_ROLES == ("researcher", "writer", "analyst", "transcriber")
     assert set(GENERAL_ROLES) <= set(ROLES)
     # The coding registry is unchanged: general roles are additive.
     assert set(CODING_ROLES) & set(GENERAL_ROLES) == set()
