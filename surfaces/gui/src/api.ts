@@ -255,6 +255,22 @@ export async function getBoard(sessionId: string): Promise<Board> {
   return res.json();
 }
 
+/** Read-only token-budget position for a session: tokens this conversation and today
+ *  have consumed (BudgetStore — the same numbers the budget guard stops on). The
+ *  ceilings ride /v1/settings (session_token_budget / daily_token_budget). */
+export async function getSessionBudget(
+  sessionId: string,
+): Promise<{ session_used: number; daily_used: number }> {
+  const res = await fetch(
+    `${httpBase()}/v1/sessions/${encodeURIComponent(sessionId)}/budget`,
+  );
+  const data = await res.json();
+  return {
+    session_used: Number(data.session_used) || 0,
+    daily_used: Number(data.daily_used) || 0,
+  };
+}
+
 // One event in an item's merged timeline (the detail pane renders the item's
 // whole story: filed → assigned/claimed → moves → comments, with attachments).
 export interface BoardTimelineEvent {
@@ -1119,6 +1135,10 @@ export interface ModelSettings {
   // Composer: show the context-window fill bar (default FALSE; absent → the chip shows
   // the session total). The usage popover keeps both numbers regardless.
   context_bar?: boolean;
+  // Token-budget guard ceilings from config.toml (null = unlimited): the usage popover
+  // shows budget bars when either is set. Optional for older backends.
+  session_token_budget?: number | null;
+  daily_token_budget?: number | null;
   // Auto-Approve mode (spec §1.5): the feature flag that offers the reviewer mode, and its
   // shadow-eval sibling. Both default FALSE and are absent on older backends — the composer
   // hides the Auto-Approve mode entry unless auto_approve is explicitly true.

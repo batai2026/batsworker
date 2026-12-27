@@ -138,3 +138,89 @@ def test_engine_stops_when_budget_exhausted(tmp_path):
     end = next(e for e in events2 if e.type.name == "TURN_END")
     assert end.data["status"] == "budget_exhausted"
     assert provider.calls == 1  # never called for run 2
+
+
+# -- interactive sessions: guard wiring, settings payload, budget endpoint -------
+
+
+def _configure(tmp_path, monkeypatch, toml: str = ""):
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    if toml:
+        (state / "config.toml").write_text(toml, encoding="utf-8")
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    from coworker.server.manager import SessionManager
+
+    return SessionManager(data_dir=tmp_path / "data")
+
+
+def test_interactive_engine_gets_a_budget_guard_when_configured(tmp_path, monkeypatch):
+    mgr = _configure(
+        tmp_path,
+        monkeypatch,
+        "session_token_budget = 500\ndaily_token_budget = 5000\n",
+    )
+    engine = mgr.get_engine("budget-sess", agent="cowork", workspace=str(tmp_path))
+    assert engine is not None
+    guard = engine.budget
+    assert isinstance(guard, BudgetGuard)
+    assert guard.session_id == "budget-sess"
+    assert guard.session_limit == 500 and guard.daily_limit == 5000
+    # cached engine path keeps a single guard (idempotent attach)
+    again = mgr.get_engine("budget-sess", agent="cowork", workspace=str(tmp_path))
+    assert again is engine and again.budget is guard
+
+
+def test_interactive_engine_has_no_guard_by_default(tmp_path, monkeypatch):
+    mgr = _configure(tmp_path, monkeypatch)  # config.toml has no budgets
+    engine = mgr.get_engine("plain-sess", agent="cowork", workspace=str(tmp_path))
+    assert engine is not None
+    assert engine.budget is None
+
+
+def test_daily_only_budget_sets_only_the_daily_limit(tmp_path, monkeypatch):
+    mgr = _configure(tmp_path, monkeypatch, "daily_token_budget = 9000\n")
+    engine = mgr.get_engine("daily-sess", agent="cowork", workspace=str(tmp_path))
+    assert engine is not None
+    assert engine.budget is not None
+    assert engine.budget.daily_limit == 9000 and engine.budget.session_limit is None
+
+
+def test_settings_exposes_budget_ceilings(tmp_path, monkeypatch):
+    mgr = _configure(
+        tmp_path, monkeypatch, "session_token_budget = 700\ndaily_token_budget = 8000\n"
+    )
+    s = mgr.get_settings()
+    assert s["session_token_budget"] == 700
+    assert s["daily_token_budget"] == 8000
+
+
+def test_settings_budget_ceilings_are_null_when_unset(tmp_path, monkeypatch):
+    mgr = _configure(tmp_path, monkeypatch)
+    s = mgr.get_settings()
+    assert s["session_token_budget"] is None
+    assert s["daily_token_budget"] is None
+
+
+def test_session_budget_reports_store_usage(tmp_path, monkeypatch):
+    mgr = _configure(tmp_path, monkeypatch)
+    mgr.budget_store.record(session_id="s1", task_id=None, tokens=120)
+    mgr.budget_store.record(session_id="s2", task_id=None, tokens=30)
+    assert mgr.session_budget("s1") == {"session_used": 120, "daily_used": 150}
+    assert mgr.session_budget("nope") == {"session_used": 0, "daily_used": 150}
+
+
+def test_rest_session_budget_endpoint(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from coworker.server.app import create_app
+
+    mgr = _configure(tmp_path, monkeypatch)
+    mgr.budget_store.record(session_id="s1", task_id=None, tokens=250)
+    client = TestClient(create_app(mgr))
+    try:
+        r = client.get("/v1/sessions/s1/budget")
+        assert r.status_code == 200, r.text
+        assert r.json() == {"session_used": 250, "daily_used": 250}
+    finally:
+        client.close()

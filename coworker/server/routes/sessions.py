@@ -40,6 +40,13 @@ def build_sessions_router(manager: SessionManager) -> APIRouter:
     def session_messages(session_id: str) -> dict[str, Any]:
         return {"messages": manager.session_messages(session_id)}
 
+    # Token-budget position (read-only): tokens this conversation and today have
+    # consumed (BudgetStore — the same numbers the guard stops on). The ceilings
+    # themselves ride /v1/settings (session_token_budget / daily_token_budget).
+    @router.get("/v1/sessions/{session_id}/budget")
+    def session_budget(session_id: str) -> dict[str, Any]:
+        return manager.session_budget(session_id)
+
     @router.patch("/v1/sessions/{session_id}")
     def session_patch(session_id: str, body: dict) -> dict[str, Any]:
         body = body or {}

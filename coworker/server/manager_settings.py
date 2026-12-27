@@ -51,6 +51,8 @@ class SettingsMixin(ManagerBase):
         """Model-access + UI status. Never returns the key; `source` says where it comes from."""
         import os
 
+        from ..config import load_config
+
         env_key = bool(os.environ.get("OPENAI_API_KEY"))
         stored = bool((self.secrets.get("provider:openai") or {}).get("api_key"))
         # Only surface models whose provider is actually configured — the composer picker
@@ -91,6 +93,10 @@ class SettingsMixin(ManagerBase):
             "nav_layout": self._nav_layout(),
             "sessions_peek": self.sessions_peek(),
             "context_bar": self.context_bar(),
+            # Token budget guard ceilings (config.toml; None = unlimited). Read-only:
+            # the composer's usage popover shows budget bars when either is set.
+            "session_token_budget": load_config().session_token_budget,
+            "daily_token_budget": load_config().daily_token_budget,
             # Auto-Approve feature flag + its shadow-eval sibling (spec §1.5). Drive the
             # Settings toggles and gate the composer's Auto-Approve mode entry.
             "auto_approve": self.auto_approve(),

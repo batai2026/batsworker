@@ -4,12 +4,15 @@ import { isPdfFile, readFile } from "../attach";
 import { ProjectBindMenu } from "./ProjectBindMenu";
 import { getSettings, inspectPdf, sessionSkills, type SessionSkillRow } from "../api";
 import {
+  budgetLevel,
+  budgetPercent,
   contextLevel,
   formatTokens,
   tokensToCompaction,
   totalTokens,
   triggerPercent,
   triggerTokens,
+  type BudgetState,
   type CompactionPolicy,
 } from "../usage";
 import { useI18n, type MessageKey } from "../i18n";
@@ -141,6 +144,9 @@ interface Props {
   // Auto-compaction policy (server settings): the meter marks the trigger token count
   // (min(threshold_pct × window, cap_tokens)) and warns once it is reached.
   compaction?: CompactionPolicy;
+  // Token-budget position (P0.2): ceilings from config.toml via /v1/settings, used
+  // values from /v1/sessions/{id}/budget. Absent / no ceiling → no budget section.
+  budget?: BudgetState;
   // §8.4 breaker tripped this turn: the mode chip says so quietly until the turn ends
   // or an ask_user answer resets the streak.
   reviewerPaused?: boolean;
@@ -718,6 +724,7 @@ export function Composer(props: Props) {
               contextWindow={props.contextWindow}
               contextBar={props.contextBar}
               compaction={props.compaction}
+              budget={props.budget}
               model={props.model}
               modelLabels={props.modelLabels}
             />
@@ -823,6 +830,7 @@ function UsageChip({
   contextWindow,
   contextBar,
   compaction,
+  budget,
   model,
   modelLabels,
 }: {
@@ -830,6 +838,7 @@ function UsageChip({
   contextWindow?: number;
   contextBar?: boolean;
   compaction?: CompactionPolicy;
+  budget?: BudgetState;
   model: string;
   modelLabels?: Record<string, string>;
 }) {
@@ -866,6 +875,31 @@ function UsageChip({
       <span className="text-ink tabular-nums">{formatTokens(value)}</span>
     </div>
   );
+  // Budget bar row (P0.2): only rendered when a ceiling is configured. Warn/danger
+  // thresholds match the context meter (80% / 100% — the guard stops at 100%).
+  const budgetRow = (key: string, label: string, used: number, limit: number | null) => {
+    if (limit == null) return null;
+    const pct = budgetPercent(used, limit) ?? 0;
+    const level = budgetLevel(used, limit);
+    const tone =
+      level === "danger" ? "bg-danger" : level === "warn" ? "bg-warnInk" : "bg-accent";
+    return (
+      <div className="mt-1.5" data-testid={`usage-budget-${key}`}>
+        <div className="flex items-baseline justify-between text-[12px]">
+          <span className="text-faint">{label}</span>
+          <span className="text-ink tabular-nums">
+            {formatTokens(used)} {t("of")} {formatTokens(limit)} · {pct}%
+          </span>
+        </div>
+        <div className="mt-0.5 h-1 rounded-full bg-line overflow-hidden">
+          <div
+            className={"h-full transition-all " + tone}
+            style={{ width: `${Math.max(pct, 2)}%` }}
+          />
+        </div>
+      </div>
+    );
+  };
   return (
     <div className="relative">
       <button
@@ -962,6 +996,15 @@ function UsageChip({
                 {t("In context now: {n} tokens", { n: formatTokens(usage.context) })}
               </div>
             ) : null}
+            {budget && (budget.sessionLimit != null || budget.dailyLimit != null) && (
+              <div className="mb-2.5" data-testid="usage-budget">
+                <div className="text-[11px] uppercase tracking-[0.06em] text-faint font-semibold mb-1">
+                  {t("Budget")}
+                </div>
+                {budgetRow("session", t("This session"), budget.sessionUsed, budget.sessionLimit)}
+                {budgetRow("daily", t("Today"), budget.dailyUsed, budget.dailyLimit)}
+              </div>
+            )}
             {SHOW_SESSION_TOTALS && (<>
             <div className="text-[11px] uppercase tracking-[0.06em] text-faint font-semibold mb-1">
               {t("Session totals")}

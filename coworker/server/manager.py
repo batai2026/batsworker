@@ -45,7 +45,7 @@ from ..providers import (
     ProviderClient,
     ProviderRouter,
 )
-from ..budget import BudgetStore
+from ..budget import BudgetGuard, BudgetStore
 from ..observability import TraceStore
 from ..secrets import SecretStore, state_dir
 from ..sessions import SessionRecord
@@ -312,6 +312,7 @@ class SessionManager(
         engine = self._engines.get(session_id)
         if engine is not None:
             self._attach_checkpoints(session_id, engine)
+            self._attach_budget_guard(session_id, engine)
             if approver is not None:
                 engine.approver = approver
             if directory_requester is not None:
@@ -473,10 +474,42 @@ class SessionManager(
             engine.compaction_state = CompactionState.from_dict(record.compaction)
         engine.compaction_settings = self.compaction_settings
         self._attach_checkpoints(session_id, engine)
+        self._attach_budget_guard(session_id, engine)
         self._engines[session_id] = engine
         if is_new_session:
             self._emit_session_created(session_id, agent_name)
         return engine
+
+    def _attach_budget_guard(self, session_id: str, engine: TurnEngine) -> None:
+        """Interactive sessions honour the configured token ceilings: attach a
+        BudgetGuard when `session_token_budget` / `daily_token_budget` are set in
+        config.toml (None = unlimited → no guard, unchanged behaviour). A task-run
+        engine keeps the guard `_run_scheduled_task` gave it (its task_limit)."""
+        if getattr(engine, "budget", None) is not None:
+            return
+        if self.task_store.task_for_run_session(session_id) is not None:
+            return  # scheduled-run sessions are guarded by _run_scheduled_task
+        cfg = load_config()
+        session_limit = cfg.session_token_budget
+        daily_limit = cfg.daily_token_budget
+        if not session_limit and not daily_limit:
+            return
+        engine.budget = BudgetGuard(
+            self.budget_store,
+            session_id=session_id,
+            session_limit=int(session_limit) if session_limit else None,
+            daily_limit=int(daily_limit) if daily_limit else None,
+        )
+
+    def session_budget(self, session_id: str) -> dict[str, Any]:
+        """Read-only token-budget position for the usage popover: tokens consumed by
+        this conversation and today (BudgetStore; the same numbers the guard stops on).
+        The ceilings themselves ride /v1/settings (session_token_budget /
+        daily_token_budget). Never mutates."""
+        return {
+            "session_used": self.budget_store.session_total(session_id),
+            "daily_used": self.budget_store.day_total(),
+        }
 
     def _attach_checkpoints(self, session_id: str, engine: TurnEngine) -> None:
         """Give the engine its turn-checkpoint tracker (idempotent — the tracker

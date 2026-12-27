@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addTurnUsage,
+  budgetLevel,
+  budgetPercent,
   contextLevel,
   emptyUsage,
   formatTokens,
@@ -122,5 +124,23 @@ describe("compaction awareness", () => {
     expect(tokensToCompaction(160_000, 160_000)).toBe(0);
     expect(tokensToCompaction(200_000, 160_000)).toBe(0);
     expect(tokensToCompaction(100_000, null)).toBeNull();
+  });
+});
+
+describe("budget bars", () => {
+  it("percent is 0–100 and null without a limit", () => {
+    expect(budgetPercent(17_000, 20_000)).toBe(85);
+    expect(budgetPercent(0, 20_000)).toBe(0);
+    expect(budgetPercent(25_000, 20_000)).toBe(100); // capped
+    expect(budgetPercent(10, null)).toBeNull();
+    expect(budgetPercent(10, 0)).toBeNull();
+  });
+
+  it("levels: ok below 80%, warn from 80%, danger at 100%", () => {
+    expect(budgetLevel(15_000, 20_000)).toBe("ok"); // 75%
+    expect(budgetLevel(16_001, 20_000)).toBe("warn"); // just over 80%
+    expect(budgetLevel(20_000, 20_000)).toBe("danger"); // reached
+    expect(budgetLevel(25_000, 20_000)).toBe("danger"); // exceeded
+    expect(budgetLevel(999, null)).toBe("ok");
   });
 });

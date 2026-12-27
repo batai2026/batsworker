@@ -55,6 +55,7 @@ POST	/v1/sessions/{session_id}/save-as-project	save_session_as_project
 POST	/v1/workspaces/pick	pick_workspace
 GET	/v1/sessions	sessions
 GET	/v1/sessions/{session_id}/messages	session_messages
+GET	/v1/sessions/{session_id}/budget	session_budget
 PATCH	/v1/sessions/{session_id}	session_patch
 DELETE	/v1/sessions/{session_id}	session_delete
 GET	/v1/sessions/{session_id}/roots	session_roots

@@ -182,6 +182,8 @@ export const zhShell = {
   "This session": "本会话",
   "Thought process": "思考过程",
   "Token usage": "Token 用量",
+  Budget: "预算",
+  Today: "今日",
   tokens: "token",
   Total: "合计",
   "Total input": "输入合计",

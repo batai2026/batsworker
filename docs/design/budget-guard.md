@@ -45,13 +45,13 @@ enforced by `try/except` on every `record`/`check` path (tested).
   corrupt-store degradation, engine stop (provider never called after the
   guard trips).
 
-## Known gap (2026-12-28)
+## Known gap (2026-12-28 — closed)
 
-The **session** and **daily** ceilings from `config.session_token_budget` /
-`config.daily_token_budget` are NOT enforced on interactive sessions: the only
-`BudgetGuard` attach site is `manager_scheduler._run_scheduled_task` (task
-engine, `task_limit` + `daily_limit`). Interactive session engines have
-`engine.budget = None`, so their turns never call `budget.record` either —
-`BudgetStore.session_total()` / `day_total()` stay 0 for ordinary conversations.
-Wiring the interactive path (and exposing the ceilings to the GUI) is planned
-in [token-usage-meter.md](token-usage-meter.md) §2.2 (budget read-only bars).
+~~The **session** and **daily** ceilings from `config.session_token_budget` /
+`config.daily_token_budget` are NOT enforced on interactive sessions~~ **Resolved**:
+`manager.get_engine` now attaches a `BudgetGuard(session_limit, daily_limit)` to
+interactive session engines when either ceiling is configured (idempotent on the
+cached-engine path; scheduled-run engines keep their task-scoped guard). With that,
+interactive turns call `budget.record` — `BudgetStore.session_total()` / `day_total()`
+now carry real numbers, which the composer's usage popover renders as read-only budget
+bars (see [token-usage-meter.md](token-usage-meter.md) §2.2 / §7 P0.2).

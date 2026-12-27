@@ -56,6 +56,10 @@ const SETTINGS = {
   model_context_windows: {
     "anthropic:claude-opus-4-8": 200_000,
   },
+  // Token-budget guard ceilings (config.toml mirrors; non-null so the usage popover's
+  // budget section renders in the hermetic run).
+  session_token_budget: 20_000,
+  daily_token_budget: 100_000,
 };
 
 // UX-035 lineup: Chat is gone; Code ships disabled; the security bundles group under
@@ -1400,6 +1404,11 @@ export async function mockApi(page: import("@playwright/test").Page) {
       });
     }
     if (/\/v1\/sessions\/[^/]+\/messages$/.test(p)) return json({ messages: [] });
+    // Token-budget position (BudgetStore): this session 85% of its 20k ceiling (warn),
+    // today 30% of the 100k daily ceiling. Drives the usage popover's budget bars.
+    if (/\/v1\/sessions\/[^/]+\/budget$/.test(p)) {
+      return json({ session_used: 17_000, daily_used: 30_000 });
+    }
     if (/\/v1\/sessions\/[^/]+\/unattended$/.test(p)) {
       const id = decodeURIComponent(p.split("/").slice(-2)[0]);
       if (m === "POST") {

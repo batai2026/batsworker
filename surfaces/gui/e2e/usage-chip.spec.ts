@@ -36,6 +36,11 @@ test("usage chip appears after a turn and opens the breakdown popover", async ({
   // says how far away it is and draws the threshold tick on the bar.
   await expect(pop).toContainText("Auto-compact at 160k — 150k tokens to go");
   await expect(pop.getByTestId("usage-threshold-tick-popover")).toHaveCount(1);
+  // Budget read-only bars (P0.2): ceilings from /v1/settings (20k session / 100k daily),
+  // used values from GET /v1/sessions/{id}/budget (17k / 30k).
+  await expect(pop.getByTestId("usage-budget")).toBeVisible();
+  await expect(pop.getByTestId("usage-budget-session")).toContainText("17k of 20k · 85%");
+  await expect(pop.getByTestId("usage-budget-daily")).toContainText("30k of 100k · 30%");
   await expect(pop).not.toContainText("Session totals");
   await expect(pop).not.toContainText("Uncached input");
 

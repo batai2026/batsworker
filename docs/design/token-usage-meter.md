@@ -164,7 +164,25 @@ hover：Context window 64% full — 128k of 200k · auto-compact at 160k tokens
 - 备注：e2e 断言更新——原 `popover 不含 "tokens"` 改为允许新的压缩提示行（`not.toContainText("tokens")`
   删除，保留 `Session totals` / `Uncached input` 不出现）。
 
-### 2026-12-28 — P0.2 预算只读条
+### 2026-12-28 — P0.2 预算只读条（落地）
 
-- 设计完成（见 §2.2）；实施前需先补交互式会话的 `BudgetGuard` 接线（现状缺口见 §2.2）。
-- 状态：待实施。
+- **交互式 BudgetGuard 接线**：`manager.get_engine` 新增 `_attach_budget_guard(session_id, engine)`——
+  config.toml 配置了 `session_token_budget` / `daily_token_budget` 时挂 `BudgetGuard(session_limit,
+  daily_limit)`（缓存引擎路径同样调用，幂等）；`__run__` 前缀的定时任务会话保留 `_run_scheduled_task`
+  挂的 guard（含 task_limit），不重复挂。两者都未配置 → 不挂（行为与现在一致）。
+- **settings 暴露**：`get_settings()` 增 `session_token_budget` / `daily_token_budget`
+  （config.toml 值，`null` = 未配置）。
+- **新端点** `GET /v1/sessions/{id}/budget`（sidecar token）→ `{session_used, daily_used}`
+  （`manager.session_budget`，读 `BudgetStore.session_total` / `day_total`——与 guard 停轮
+  同源数字）。路由基线重生成 **245 routes**。
+- **GUI**：`usage.ts` 增 `BudgetState` / `budgetPercent`（0–100 封顶）/ `budgetLevel`
+  （80% warn / 100% danger，与 guard 停轮对应）；`UsageChip` popover 新增「预算」区
+  （仅配置了上限才渲染）：本会话与今日两行（`已用 / 上限 · %` + 进度条，80%/100% 变色）。
+  `App.tsx` 在 settings 读取上限，会话切换与每轮结束（browserRefreshKey/running）拉取
+  `/v1/sessions/{id}/budget`，作为 `budget` prop 传入 Composer；无上限时 prop 为 undefined。
+- 测试：`tests/test_budget.py` **15 passed**（新增 7 项：交互式引擎配置后挂 guard 且缓存
+  路径幂等、默认不挂、daily-only、settings 暴露/为 null、`session_budget` 读数、REST 端点）；
+  `usage.test.ts` **13 passed**（新增 `budgetPercent`/`budgetLevel`）；`PersonasTab.test.tsx`
+  2 passed；`e2e/usage-chip.spec.ts` **3/3**（fixture 配置 20k/100k 上限，预算区渲染
+  `17k of 20k · 85%` 与 `30k of 100k · 30%`）；路由基线 **245 routes**；ruff / tsc / i18n 全绿；
+  `typecheck` ratchet **397 == 397**。

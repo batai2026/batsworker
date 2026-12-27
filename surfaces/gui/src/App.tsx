@@ -5,6 +5,7 @@ import {
   getBoardItem,
   getHealth,
   getRecentWorkspaces,
+  getSessionBudget,
   announceMemoryChanged,
   deleteMemory,
   updateMemory,
@@ -131,6 +132,17 @@ export function App() {
   // Auto-compaction policy from /v1/settings (server defaults 0.8 / 250k): the usage
   // meter marks the trigger token count and warns once reached.
   const [compaction, setCompaction] = useState<CompactionPolicy>(DEFAULT_COMPACTION_POLICY);
+  // Token-budget ceilings (config.toml → /v1/settings; null = unlimited) and the session's
+  // BudgetStore usage (/v1/sessions/{id}/budget) — the usage popover shows budget bars
+  // when either ceiling is set.
+  const [budgetLimits, setBudgetLimits] = useState<{
+    session: number | null;
+    daily: number | null;
+  }>({ session: null, daily: null });
+  const [budgetUsage, setBudgetUsage] = useState<{
+    session_used: number;
+    daily_used: number;
+  } | null>(null);
   // Settings: show the composer's context-window fill bar. OFF by default (owner ask),
   // so an older backend without the field also shows the session total.
   // UI preferences (contextBar / surfaces / mode / following / searchOpen) live in
@@ -312,6 +324,10 @@ export function App() {
           cap_tokens: s.compaction_cap_tokens ?? DEFAULT_COMPACTION_POLICY.cap_tokens,
         });
         setContextBar(s.context_bar === true);
+        setBudgetLimits({
+          session: typeof s.session_token_budget === "number" ? s.session_token_budget : null,
+          daily: typeof s.daily_token_budget === "number" ? s.daily_token_budget : null,
+        });
         setModelReady(s.model_ready);
         if (s.surfaces) setSurfaces(s.surfaces);
       })
@@ -350,6 +366,25 @@ export function App() {
   useEffect(() => {
     loadSettings(); // selectable models + which session surfaces are visible
   }, [refreshSessions]);
+
+  // Budget usage (P0.2): refetched on session switch and after each turn (browserRefreshKey
+  // bumps on turn end) — only while a ceiling is configured.
+  const hasBudget = budgetLimits.session != null || budgetLimits.daily != null;
+  useEffect(() => {
+    if (!sessionId || !hasBudget) {
+      setBudgetUsage(null);
+      return;
+    }
+    let alive = true;
+    getSessionBudget(sessionId)
+      .then((b) => {
+        if (alive) setBudgetUsage(b);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, browserRefreshKey, running, hasBudget]);
 
   // If the active persona is DISABLED (turned off in Settings, or a resumed session landed
   // on one), fall back to Cowork. This used to key on the legacy sidebar-visibility prefs
@@ -1263,6 +1298,16 @@ export function App() {
               contextWindow={modelContextWindows[model]}
               contextBar={contextBar}
               compaction={compaction}
+              budget={
+                hasBudget
+                  ? {
+                      sessionUsed: budgetUsage?.session_used ?? 0,
+                      dailyUsed: budgetUsage?.daily_used ?? 0,
+                      sessionLimit: budgetLimits.session,
+                      dailyLimit: budgetLimits.daily,
+                    }
+                  : undefined
+              }
               reviewerPaused={reviewerPaused}
               placeholder={
                 agent === "code"

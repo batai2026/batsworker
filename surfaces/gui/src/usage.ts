@@ -140,3 +140,37 @@ export function tokensToCompaction(
   if (trigger === null || trigger <= 0) return null;
   return Math.max(trigger - context, 0);
 }
+
+// -- Token-budget bars (P0.2) -------------------------------------------------
+// Ceilings come from config.toml (session_token_budget / daily_token_budget) via
+// /v1/settings; the used values come from GET /v1/sessions/{id}/budget (BudgetStore —
+// the same numbers the budget guard stops on).
+
+export interface BudgetState {
+  sessionUsed: number;
+  dailyUsed: number;
+  sessionLimit: number | null;
+  dailyLimit: number | null;
+}
+
+/** How full a budget is, 0–100 (null when there is no limit). Capped at 100. */
+export function budgetPercent(
+  used: number,
+  limit: number | null | undefined,
+): number | null {
+  if (!limit || limit <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((used / limit) * 100)));
+}
+
+/** Budget status: warn from 80% of the ceiling, danger once reached/exceeded (the
+ *  guard stops the next round-trip). */
+export function budgetLevel(
+  used: number,
+  limit: number | null | undefined,
+): ContextLevel {
+  const pct = budgetPercent(used, limit);
+  if (pct === null) return "ok";
+  if (pct >= 100) return "danger";
+  if (pct >= 80) return "warn";
+  return "ok";
+}
