@@ -39,6 +39,7 @@ New to the codebase? Read in roughly this order:
 | [automation.md](design/automation.md) | Scheduler, scheduled tasks & runs, catch-up semantics, unattended runs and the Inbox |
 | [standing-goals.md](design/standing-goals.md) | Event-triggered automations ("standing goals"): file/board/inbox conditions, edge + cooldown firing |
 | [budget-guard.md](design/budget-guard.md) | Token budget guard: daily/session/task ceilings, graceful stop, opt-in |
+| [token-usage-meter.md](design/token-usage-meter.md) | Token 用量显示条增强策划（2026-12-28）：阈值刻度/状态色/距压缩（已实施）、预算只读条（设计）、累计/子智能体/压缩可视化（P1） |
 | [observability.md](design/observability.md) | Span-level traces (tool durations), OTLP/HTTP-JSON export, local-first |
 | [rag.md](design/rag.md) | Local workspace RAG: chunking, embeddings, cosine search, incremental re-index |
 | [browser-recording.md](design/browser-recording.md) | Browser recording → deterministic replay: capture agent tool calls, save as replay scripts |

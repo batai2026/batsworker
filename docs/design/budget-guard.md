@@ -44,3 +44,14 @@ enforced by `try/except` on every `record`/`check` path (tested).
 - Tests: `tests/test_budget.py` — store accumulation, per-ceiling checks,
   corrupt-store degradation, engine stop (provider never called after the
   guard trips).
+
+## Known gap (2026-12-28)
+
+The **session** and **daily** ceilings from `config.session_token_budget` /
+`config.daily_token_budget` are NOT enforced on interactive sessions: the only
+`BudgetGuard` attach site is `manager_scheduler._run_scheduled_task` (task
+engine, `task_limit` + `daily_limit`). Interactive session engines have
+`engine.budget = None`, so their turns never call `budget.record` either —
+`BudgetStore.session_total()` / `day_total()` stay 0 for ordinary conversations.
+Wiring the interactive path (and exposing the ceilings to the GUI) is planned
+in [token-usage-meter.md](token-usage-meter.md) §2.2 (budget read-only bars).
