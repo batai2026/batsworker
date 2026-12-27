@@ -28,7 +28,7 @@ from .tools.search import search_tools
 from .tools.shell import shell_tools
 from .tools.todo import todo_tools
 from .tools.security import security_tools
-from .tools.voice import voice_tools
+from .tools.voice import voice_local_tools, voice_tools
 
 # Context prerequisites a capability may require, mapped to a predicate over AgentContext.
 _REQUIREMENTS: dict[str, Callable[[AgentContext], bool]] = {
@@ -176,6 +176,12 @@ def _voice(context: AgentContext) -> list:
     return voice_tools(str(context.workspace or ""), roots=context.roots)
 
 
+def _voice_local(context: AgentContext) -> list:
+    """Speech-to-text (offline): transcribe workspace audio with a locally
+    installed whisper backend — no bytes leave the machine."""
+    return voice_local_tools(str(context.workspace or ""), roots=context.roots)
+
+
 _CAPS: list[Capability] = [
     Capability(
         id="code_files",
@@ -268,6 +274,16 @@ _CAPS: list[Capability] = [
         build=_voice,
         requires=("workspace",),
         risk=(RiskClass.READ, RiskClass.EGRESS),
+    ),
+    Capability(
+        id="voice_local",
+        name="Speech-to-text (offline)",
+        description="Transcribe audio files entirely offline with a locally installed "
+        "whisper backend (faster-whisper / openai-whisper / whisper.cpp CLI) — no "
+        "bytes leave the machine (fails closed when no backend is installed).",
+        build=_voice_local,
+        requires=("workspace",),
+        risk=(RiskClass.READ,),
     ),
 ]
 

@@ -6,12 +6,21 @@ workspace image into the model's context so a multimodal model can actually SEE 
 the bytes stay in-session (as message content), never uploaded by this tool itself.
 Pure standard library: no new dependencies; the `voice` capability's
 `transcribe_audio` is the separate (egress-classed) decision for audio content.
+
+`inspect_video` / `extract_frames` extend the same surface to video: metadata via
+ffprobe and keyframes via ffmpeg, both discovered on PATH (fail-closed with an
+actionable message when absent). Frames ride the `_image_urls` sidecar the engine
+lifts into one vision message — local only, nothing is uploaded by these tools.
 """
 
 from __future__ import annotations
 
 import base64
+import json
+import shutil
 import struct
+import subprocess
+import tempfile
 import wave
 from pathlib import Path
 from typing import Any, Optional
@@ -19,6 +28,9 @@ from typing import Any, Optional
 from ..secrets import state_dir
 
 _DEFAULT_STATE_HINT = "unknown format — report the size and magic bytes only"
+_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpeg", ".mpg"}
+_MAX_FRAMES = 12
+_MAX_TOTAL_FRAME_CHARS = 12_000_000  # data-URL chars across all frames (matches attachments cap)
 
 
 def resolve_within(workspace: str, roots: Optional[list], path: str) -> tuple[Path, Path]:
@@ -150,6 +162,66 @@ def _kind_by_magic(path: Path) -> Optional[str]:
     return None
 
 
+def _ffprobe_meta(path: Path) -> Optional[dict[str, Any]]:
+    """ffprobe JSON → the facts a video viewer needs (duration, dimensions, codecs).
+    Returns None when ffprobe is not on PATH or the file cannot be probed."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run(
+            [
+                exe,
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        data = json.loads(out.stdout or "{}")
+    except ValueError:
+        return None
+    meta: dict[str, Any] = {}
+    fmt = data.get("format") or {}
+    raw_duration = fmt.get("duration")
+    if raw_duration is not None:
+        try:
+            meta["duration_s"] = round(float(raw_duration), 2)
+        except (TypeError, ValueError):
+            pass
+    for stream in data.get("streams") or []:
+        kind = stream.get("codec_type")
+        if kind == "video" and "width" not in meta:
+            meta["width"] = stream.get("width")
+            meta["height"] = stream.get("height")
+            meta["video_codec"] = stream.get("codec_name") or ""
+            fps = str(stream.get("avg_frame_rate") or "")
+            if "/" in fps:
+                num, den = fps.split("/", 1)
+                try:
+                    if float(den):
+                        meta["fps"] = round(float(num) / float(den), 2)
+                except ValueError:
+                    pass
+        elif kind == "audio" and "audio_codec" not in meta:
+            meta["audio_codec"] = stream.get("codec_name") or ""
+    meta["has_audio"] = "audio_codec" in meta
+    return meta or None
+
+
 def media_tools(workspace: str, roots: Optional[list] = None) -> list:
     """The `media` capability: read-only inspection of audio/image/video files, plus
     `view_image` — load a workspace image into the model's context (vision)."""
@@ -240,4 +312,160 @@ def media_tools(workspace: str, roots: Optional[list] = None) -> list:
             "_image_url": f"data:{mime};base64,{encoded}",
         }
 
-    return [inspect_media, view_image]
+    def _video_target(path: str) -> tuple[Optional[Path], Optional[Path], Optional[dict[str, Any]]]:
+        try:
+            target, home = resolve_within(workspace, roots, path)
+        except ValueError as error:
+            return None, None, {"error": str(error)}
+        if not target.is_file():
+            return None, None, {"error": f"not a file: {path}"}
+        if _inside_state_dir(target):
+            return None, None, {"error": "refusing to read OpenWorker's own state directory"}
+        return target, home, None
+
+    def inspect_video(path: str) -> dict[str, Any]:
+        """Probe a video file: duration, resolution, fps, video/audio codecs, whether
+        an audio track exists. Uses ffprobe (must be on PATH — fails closed with an
+        actionable message otherwise). Read-only, fully local; to actually SEE the
+        video use `extract_frames`, to read its speech use `transcribe_audio`."""
+        target, home, error = _video_target(path)
+        if error is not None or target is None or home is None:
+            return error or {"error": f"not a file: {path}"}
+        if target.suffix.lower() not in _VIDEO_SUFFIXES:
+            return {
+                "error": (
+                    f"'{target.suffix}' is not a video container — supported:"
+                    f" {', '.join(sorted(_VIDEO_SUFFIXES))}"
+                )
+            }
+        meta = _ffprobe_meta(target)
+        if meta is None:
+            return {
+                "error": (
+                    "ffprobe is not available (install ffmpeg and put ffprobe on PATH)"
+                    " or the file could not be probed"
+                )
+            }
+        result: dict[str, Any] = {
+            "path": str(target.relative_to(home))
+            if home == Path(workspace).resolve()
+            else str(target),
+            "size_bytes": target.stat().st_size,
+            **meta,
+        }
+        return result
+
+    def extract_frames(
+        path: str,
+        frames: int = 6,
+        start_s: float = 0.0,
+        end_s: float = 0.0,
+        max_width: int = 768,
+    ) -> dict[str, Any]:
+        """Extract up to 12 evenly spaced keyframes from a video and attach them to
+        your vision context (JPEG, scaled to max_width). Use this to SEE what a video
+        shows (scenes, slides, a UI walkthrough). The frames are returned as images
+        on this tool result; describe what you see factually. For the speech in the
+        video use `transcribe_audio` (cloud) or `transcribe_audio_local` (offline).
+        Requires ffmpeg + ffprobe on PATH; fails closed otherwise."""
+        target, home, error = _video_target(path)
+        if error is not None or target is None or home is None:
+            return error or {"error": f"not a file: {path}"}
+        if target.suffix.lower() not in _VIDEO_SUFFIXES:
+            return {
+                "error": (
+                    f"'{target.suffix}' is not a video container — supported:"
+                    f" {', '.join(sorted(_VIDEO_SUFFIXES))}"
+                )
+            }
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return {
+                "error": (
+                    "ffmpeg is not on PATH — install ffmpeg to extract video frames"
+                )
+            }
+        meta = _ffprobe_meta(target)
+        duration = float(meta.get("duration_s") or 0.0) if meta else 0.0
+        if duration <= 0:
+            return {
+                "error": (
+                    "ffprobe is not available or the video has no duration — cannot"
+                    " pick frame timestamps (install ffmpeg and put ffprobe on PATH)"
+                )
+            }
+        count = max(1, min(int(frames) if isinstance(frames, int) else 6, _MAX_FRAMES))
+        start = max(0.0, float(start_s or 0.0))
+        if end_s:
+            if float(end_s) <= start:
+                return {"error": "end_s must be after start_s and within the video"}
+            end = min(float(end_s), duration)
+        else:
+            end = duration
+        if end <= start:
+            return {"error": "end_s must be after start_s and within the video"}
+        width = max(64, min(int(max_width) if isinstance(max_width, int) else 768, 1600))
+        span = end - start
+        timestamps = [round(start + (index + 0.5) * span / count, 2) for index in range(count)]
+
+        image_urls: list[str] = []
+        kept: list[dict[str, Any]] = []
+        with tempfile.TemporaryDirectory(prefix="ow-frames-") as tmp:
+            for index, t in enumerate(timestamps):
+                out_path = Path(tmp) / f"frame_{index:02d}.jpg"
+                try:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg,
+                            "-v",
+                            "error",
+                            "-ss",
+                            f"{t:.2f}",
+                            "-i",
+                            str(target),
+                            "-frames:v",
+                            "1",
+                            "-vf",
+                            f"scale=min({width}\\,iw):-2",
+                            "-q:v",
+                            "4",
+                            "-y",
+                            str(out_path),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                except (OSError, subprocess.SubprocessError) as exc:
+                    return {"error": f"ffmpeg failed: {exc}"}
+                if proc.returncode != 0 or not out_path.is_file():
+                    continue
+                data = out_path.read_bytes()
+                if not data:
+                    continue
+                url = "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+                image_urls.append(url)
+                kept.append({"t": t})
+        if not image_urls:
+            return {"error": "ffmpeg produced no frames for the requested range"}
+        if sum(len(url) for url in image_urls) > _MAX_TOTAL_FRAME_CHARS:
+            return {
+                "error": (
+                    "extracted frames exceed the vision size cap — retry with fewer"
+                    " frames or a smaller max_width"
+                )
+            }
+        return {
+            "path": str(target.relative_to(home))
+            if home == Path(workspace).resolve()
+            else str(target),
+            "duration_s": round(duration, 2),
+            "frames": kept,
+            "max_width": width,
+            "note": "frames are attached to this result as images — describe what you see",
+            "_image_urls": image_urls,
+        }
+
+    return [inspect_media, view_image, inspect_video, extract_frames]

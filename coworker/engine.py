@@ -2061,17 +2061,28 @@ class TurnEngine:
         if isinstance(result, dict) and "_display" in result:
             display = result.get("_display") or None
             result = {k: v for k, v in result.items() if k != "_display"}
-        # A `_image_url` sidecar (view_image) is the OPPOSITE: content the MODEL must
-        # see. Lift it out of the tool-result text (the JSON dump would otherwise
-        # stuff base64 into the tool message) and attach it as a vision message right
-        # after the tool result — the providers fold it next to the tool result blocks
-        # (Anthropic) or read it as the next user turn (OpenAI).
-        image_url: Optional[str] = None
-        if isinstance(result, dict) and "_image_url" in result:
-            candidate = result.get("_image_url") or ""
-            if isinstance(candidate, str) and candidate.startswith("data:image/"):
-                image_url = candidate
-            result = {k: v for k, v in result.items() if k != "_image_url"}
+        # A `_image_url` / `_image_urls` sidecar (view_image, extract_frames) is the
+        # OPPOSITE: content the MODEL must see. Lift it out of the tool-result text (the
+        # JSON dump would otherwise stuff base64 into the tool message) and attach it as
+        # a vision message right after the tool result — the providers fold it next to
+        # the tool result blocks (Anthropic) or read it as the next user turn (OpenAI).
+        image_urls: list[str] = []
+        if isinstance(result, dict) and (
+            "_image_url" in result or "_image_urls" in result
+        ):
+            single = result.get("_image_url")
+            if isinstance(single, str) and single.startswith("data:image/"):
+                image_urls.append(single)
+            multi = result.get("_image_urls")
+            if isinstance(multi, list):
+                image_urls.extend(
+                    url
+                    for url in multi
+                    if isinstance(url, str) and url.startswith("data:image/")
+                )
+            result = {
+                k: v for k, v in result.items() if k not in ("_image_url", "_image_urls")
+            }
         origin = self._approval_origins.pop(tool_call.id, None)
         if origin:
             # Provenance survives reload via the same display-only sidecar as the privacy
@@ -2087,19 +2098,23 @@ class TurnEngine:
         if display:
             message["_display"] = display
         self.messages.append(message)
-        if image_url:
-            # Vision message: the image rides as user content right after its tool
-            # result — Anthropic folds it into the same user message as the
+        if image_urls:
+            # Vision message: the image(s) ride as user content right after the tool
+            # result — Anthropic folds them into the same user message as the
             # tool_result blocks; OpenAI reads it as the next user turn.
+            noun = "image" if len(image_urls) == 1 else f"{len(image_urls)} images"
             self.messages.append(
                 {
                     "role": "user",
                     "content": [
-                        {"type": "image_url", "image_url": {"url": image_url}},
+                        *(
+                            {"type": "image_url", "image_url": {"url": url}}
+                            for url in image_urls
+                        ),
                         {
                             "type": "text",
                             "text": (
-                                f"(the image above is the result of tool"
+                                f"(the {noun} above are the result of tool"
                                 f" '{tool_call.name}' — describe what you see)"
                             ),
                         },

@@ -84,7 +84,12 @@ def test_media_capability_is_vetted_and_read_only():
 
     cap = CATALOG["media"]
     assert cap.risk == (RiskClass.READ,)
-    assert [t.__name__ for t in media_tools("/tmp")] == ["inspect_media", "view_image"]
+    assert [t.__name__ for t in media_tools("/tmp")] == [
+        "inspect_media",
+        "view_image",
+        "inspect_video",
+        "extract_frames",
+    ]
 
 
 def test_inspect_media_wav_metadata(ws):
@@ -337,13 +342,21 @@ def test_transcriber_role_declares_voice_media_files():
 
     assert "transcriber" in GENERAL_ROLES and "transcriber" in ROLES
     role = ROLES["transcriber"]
-    assert role.capability_ids == ("voice", "files", "media")
+    assert role.capability_ids == ("voice_local", "voice", "files", "media")
     assert role.can_write is True
-    assert "UPDATES THE CLOUD" in TRANSCRIBER_INSTRUCTIONS  # the egress warning is in-prompt
+    assert "UPLOADS" in TRANSCRIBER_INSTRUCTIONS  # the egress warning is in-prompt
 
     tools = build_role_tools("transcriber", workspace=".")
     names = {getattr(t, "__name__", "") for t in tools}
-    assert {"transcribe_audio", "inspect_media", "read_file", "write_file"} <= names
+    assert {
+        "transcribe_audio",
+        "transcribe_audio_local",
+        "inspect_media",
+        "inspect_video",
+        "extract_frames",
+        "read_file",
+        "write_file",
+    } <= names
 
 
 def test_media_and_voice_expand_through_the_catalog(ws):

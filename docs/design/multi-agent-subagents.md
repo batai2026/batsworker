@@ -542,7 +542,7 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 | `researcher` | readonly | `files` + `search` | 本地资料调研：读/搜 workspace 材料，引用出处，不写文件 |
 | `writer` | workspace_write | `files` + `todo` | 文档/报告/公告写作：先读材料再落笔，主张必须有源；写需审批 |
 | `analyst` | workspace_write | `files` + `shell` | 数据分析：读数据文件、跑小脚本交叉验证、报告带可复现命令；不改源数据 |
-| `transcriber` | workspace_write | `voice` + `files` + `media` | 音频转写：转写音频（EGRESS，经配置的 OpenAI 兼容端点）并回写纪要/字幕；先 `inspect_media` 探格式 |
+| `transcriber` | workspace_write | `voice_local` + `voice` + `files` + `media` | 音频/视频转写：离线优先（`transcribe_audio_local`），云端需明确授权；视频可 `inspect_video`+`extract_frames` 看图、音轨转写 |
 
 - `GENERAL_ROLES = ("researcher", "writer", "analyst", "transcriber")`：与 `CODING_ROLES` 并行、不相交；
   `manifest` 的 `subagent_roles` 校验集 = CODING + GENERAL + 本包自定义模板 id（懒导入，
@@ -551,20 +551,25 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
   审批桥全部原样生效——`researcher` 在子引擎 PLAN 模式下写调用被硬阻断。
 - 内置 persona 开箱示例：`creator`（插件创作）启用 `subagent_roles: [researcher, writer]`——
   调研现有 bundle/目录 + 撰写文档，而不是误用代码探索者。
-- **新增两个 vetted catalog 能力**（平台封闭目录的正确扩展方式）：
+- **新增 vetted catalog 能力**（平台封闭目录的正确扩展方式）：
   - `media`（READ）：`inspect_media` —— 音频/图片/视频文件的纯本地元数据（WAV 时长/
     采样率，PNG/GIF/JPEG 尺寸，mp3/ogg/flac/matroska 魔数；无法廉价解析的格式诚实降级），
     纯标准库、零新依赖、零字节外发；**`view_image`（vision）** —— 把 workspace 内的图片
     （png/jpeg/gif/webp，≤5MB）读入模型上下文（返回 `_image_url` data-URL sidecar，引擎
     提升为紧跟在 tool 结果后的 user vision 消息，base64 不进入 tool 文本）；非 vision 模型
-    由既有 `_outbound_messages` 能力检查自动降级为占位符；路径安全同 read_file（含 state-dir 拒绝）。
+    由既有 `_outbound_messages` 能力检查自动降级为占位符；路径安全同 read_file（含 state-dir 拒绝）；
+    **`inspect_video` / `extract_frames`（视频，§20.5）** —— ffprobe 元数据 + ffmpeg 等距抽帧
+    （`_image_urls` → 一条多图 vision 消息），缺 ffmpeg/ffprobe 时 fail-closed。
   - `voice`（READ + EGRESS）：`transcribe_audio` —— 经配置的 OpenAI 兼容端点转写音频
     （mp3/mp4/mpeg/mpga/m4a/wav/webm，≤25MB）。复用聊天 provider 的同一条 key 解析
     （env → SecretStore `provider:openai`）、兼容端点 `base_url` 与 net-trust 证书链；
     无 key 时 fail-closed。**设计上即出口**：音频内容上传到该端点——这是 catalog 里
     唯一以“把用户内容送出机器”为目的的工具，风险类标注 EGRESS 并在工具描述与角色
-    提示词（“UPDATES THE CLOUD”）双重明示。桌面壳的听写是另一回事：whisper-rs 本地
+    提示词（“UPLOADS”）双重明示。桌面壳的听写是另一回事：whisper-rs 本地
     录音不上传，与本工具无关。
+  - `voice_local`（READ，§20.5）：`transcribe_audio_local` —— 完全离线转写，按序探测
+    本机 whisper 后端（faster-whisper / openai-whisper / whisper.cpp CLI），全部缺席时
+    fail-closed；与 `voice` 分属两个能力，只要本地的 persona 可只声明 `voice_local`。
 
 ### 20.2 改动文件
 
@@ -573,13 +578,14 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 | `coworker/agents/subagent_roles.py` | 三个通用角色的提示词 + ROLES 注册（capability_ids 声明）+ `GENERAL_ROLES` |
 | `coworker/personas/manifest.py` | `subagent_roles` 校验集加入 GENERAL_ROLES（懒导入 shim） |
 | `coworker/personas/builtin/creator/manifest.md` | `subagent_roles: [researcher, writer]` |
-| `coworker/tools/media.py`（新） | `inspect_media`：WAV/PNG/GIF/JPEG 元数据 + 魔数降级；**`view_image`**：vision 读图（`_image_url` sidecar）；路径安全与 read_file 同契约（workspace 相对 + roots + state-dir 拒绝） |
-| `coworker/engine.py` | `_record_result` 提升 `_image_url` sidecar：从 tool 结果中移除并在其后追一条 user vision 消息（Anthropic 折叠进同一 user 消息的 tool_result 之后，OpenAI 作为下一轮 user）；非 vision 模型经 `_outbound_messages` 既有能力检查降级占位符 |
-| `coworker/tools/voice.py`（新） | `transcribe_audio`：OpenAI 兼容转写（格式/大小预检、无 key fail-closed、`base_url` 兼容网关、net-trust 证书） |
-| `coworker/catalog.py` | 新增 `media`（READ）与 `voice`（READ+EGRESS）两个 vetted 能力 |
+| `coworker/tools/media.py`（新） | `inspect_media`：WAV/PNG/GIF/JPEG 元数据 + 魔数降级；**`view_image`**：vision 读图（`_image_url` sidecar）；**`inspect_video`/`extract_frames`**：ffprobe 元数据 + ffmpeg 抽帧（`_image_urls`）；路径安全与 read_file 同契约（workspace 相对 + roots + state-dir 拒绝） |
+| `coworker/engine.py` | `_record_result` 提升 `_image_url`/`_image_urls` sidecar：从 tool 结果中移除并在其后追一条 user vision 消息（Anthropic 折叠进同一 user 消息的 tool_result 之后，OpenAI 作为下一轮 user）；非 vision 模型经 `_outbound_messages` 既有能力检查降级占位符 |
+| `coworker/tools/voice.py`（新） | `transcribe_audio`：OpenAI 兼容转写（格式/大小预检、无 key fail-closed、`base_url` 兼容网关、net-trust 证书）；**`transcribe_audio_local`**：离线后端分派（faster-whisper → openai-whisper → whisper-cli） |
+| `coworker/catalog.py` | 新增 `media`（READ）、`voice`（READ+EGRESS）与 `voice_local`（READ）三个 vetted 能力 |
 | `tests/test_custom_roles.py` | 5 项新测试 |
 | `tests/test_builtin_personas.py` | creator 断言补 `subagent_roles` |
-| `tests/test_media_voice.py`（新） | 14 项测试 |
+| `tests/test_media_voice.py`（新） | 18 项测试 |
+| `tests/test_video_local.py`（新） | 18 项测试 |
 
 ### 20.3 验证结果
 
@@ -603,10 +609,35 @@ P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）
 
 1. 通用角色用 catalog 既有能力组合（files/search/shell/todo），未新增 catalog 条目——平台
    能力目录保持封闭（OPE-93 语义）。
-2. 语音/富媒体任务：`media`（含 vision `view_image`）/`voice` 能力与 `transcriber` 角色
-   已在本节落地；**本地离线转写**（不依赖云端端点，如桌面壳的 whisper-rs）仍需打包
-   本地转写运行时的服务端绑定；视频内容理解（抽帧+多图）尚未做。
+2. 语音/富媒体任务：`media`（含 vision `view_image` 与视频 `inspect_video`/`extract_frames`）
+   /`voice`（云端）/`voice_local`（离线）能力与 `transcriber` 角色已在本节落地，详见 §20.5。
 3. 自定义模板的签名分发（marketplace 渠道）仍按 §12 排期：模板随 persona bundle 走
    `signing.py` 签名体系的现状不变。
+
+### 20.5 视频理解与本地离线转写
+
+- **视频理解（`media` 能力扩展，仍 READ）**：`inspect_video`（ffprobe → 时长/分辨率/fps/
+  编解码器/是否有音轨）与 `extract_frames`（ffmpeg 在 [start,end] 内等距抽最多 12 帧，JPEG
+  缩到 max_width，返回 `_image_urls` sidecar）。引擎的 `_record_result` 把 `_image_urls` 提升为
+  一条带 N 个 image 部分的 user vision 消息（复用 view_image 的视觉通路，非 vision 模型
+  自动降级占位符）。两个工具都 fail-closed：ffprobe/ffmpeg 不在 PATH 时返回可操作的错误
+  提示；抽帧结果超总量上限（≈12M data-URL 字符）时要求减帧/缩小宽度。路径安全同 read_file
+  （workspace 相对 + roots + state-dir 拒绝）；子进程参数以列表传递（无 shell），带超时。
+- **本地离线转写（新能力 `voice_local`，READ）**：`transcribe_audio_local` 按序探测本机
+  已安装的后端——`faster-whisper`（Python 包）→ `openai-whisper`（Python 包）→ `whisper.cpp`
+  CLI（`whisper-cli`，需 `OPENWORKER_WHISPER_MODEL` 指向 ggml 模型文件）——全部缺席时 fail-closed
+  并给出安装指引。模型名/路径由 `OPENWORKER_WHISPER_MODEL` 或工具参数 `model` 指定（默认
+  `base`）。零字节外发，与 `voice`（云端，EGRESS）分属两个能力——只要本地的 persona 可以只声明
+  `voice_local`。
+- `transcriber` 角色的 `capability_ids` 扩为 `voice_local + voice + files + media`（离线优先，
+  提示词已更新为“优先 transcribe_audio_local，cloud 需明确授权”）。
+- 验证：`pytest tests/test_video_local.py tests/test_media_voice.py -q`：**36 passed**
+  （ffprobe 元数据解析、无 ffprobe/ffmpeg 的 fail-closed、抽帧等距/上限/区间、ffmpeg 无输出
+  报错、多图 vision 消息提升、`voice_local` READ 分类、无后端 fail-closed、三个后端
+  逐一分派与参数、whisper.cpp 缺模型报错、transcriber 角色能力集）。本机真实 ffmpeg 端到端
+  冒烟（testsrc 生成的 2s mp4：inspect 返回 320x240/h264/10fps，抽 3 帧均得到 data-URL JPEG）。
+  回归：custom_roles/builtin_personas/persona_manifest/engine **78 passed**；
+  `ruff` 全绿；`typecheck` ratchet **397 == 397**（subprocess.run 改显式 encoding/errors
+  参数后无新增）。
 
 
