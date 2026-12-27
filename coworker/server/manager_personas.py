@@ -59,6 +59,14 @@ class PersonasMixin(ManagerBase):
             return {"ok": False, "error": str(exc)}
         if summaries and summaries[0].get("ok") is False:
             return summaries[0]
+        # Choosing the catalog entry IS the trust act: after a verifying pinned
+        # install, record the entry's key as trusted (the pubkey text is inline).
+        if summaries:
+            from ..personas.distribution import TrustedKeyStore
+
+            TrustedKeyStore(self.data_dir).add(
+                str(entry["pubkey"]), label=f"catalog:{slug}"
+            )
         for summary in summaries or []:
             summary["catalog"] = {"slug": slug, "author": entry.get("author", "")}
         return {

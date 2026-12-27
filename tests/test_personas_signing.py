@@ -240,3 +240,46 @@ def test_fetch_catalog_stale_cache_on_failure(tmp_path):
 def test_empty_url_is_a_configuration_fact(tmp_path):
     with pytest.raises(CatalogError):
         fetch_catalog("", tmp_path / "cache.json")
+
+
+def test_catalog_install_pins_and_auto_trusts_the_entry_key(tmp_path, bundle, keypair):
+    """Choosing a catalog entry is the trust act: the pinned install verifies against
+    the entry's pubkey and records it in the trusted-keys store afterwards."""
+    from coworker.personas.registry import PersonaRegistry
+    from coworker.server.manager_personas import PersonasMixin
+
+    signing.sign_directory(bundle, keypair.secret_key, "hunter2")
+    reg = PersonaRegistry(installed_dir=tmp_path / "inst", state_path=tmp_path / "p.json")
+    # `install_from_git` would clone over the network; route it to the local bundle
+    # while keeping the pinned verification exactly as the real path does.
+    reg.install_from_git = lambda url, expected_pubkey=None: reg.install_from_dir(
+        bundle, expected_pubkey=expected_pubkey
+    )
+    pubkey_text = Path(keypair.public_key).read_text(encoding="ascii")
+
+    class _Manager(PersonasMixin):
+        def __init__(self):
+            self.data_dir = tmp_path / "data"
+            self.personas = reg
+
+        def persona_catalog(self, *, force: bool = False):
+            return {
+                "ok": True,
+                "personas": [
+                    {
+                        "slug": "docs",
+                        "git_url": "http://gitea.local/team/persona-docs.git",
+                        "pubkey": pubkey_text,
+                        "author": "platform",
+                    }
+                ],
+            }
+
+    result = _Manager().install_persona_from_catalog("docs")
+    assert result["ok"] is True, result
+    assert result["consent"][0]["signature"]["valid"] is True
+    store = TrustedKeyStore(tmp_path / "data")
+    assert store.is_trusted(keypair.key_id)
+    assert store.list()[0]["label"] == "catalog:docs"
+    # re-adding the same key (raw text) is a no-op
+    assert store.add(pubkey_text)["already_trusted"] is True

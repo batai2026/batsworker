@@ -59,25 +59,28 @@ class TrustedKeyStore:
         return any(entry.get("key_id") == key_id for entry in self._load())
 
     def add(self, pubkey_path: str, label: str = "") -> dict:
-        """Add a minisign-format public key file. Re-adding the same key id is a
-        no-op that returns the existing entry (ids are derived from the key)."""
+        """Add a minisign-format public key file (or the raw key text, e.g. a
+        catalog entry's `pubkey` field). Re-adding the same key id is a no-op that
+        returns the existing entry (ids are derived from the key)."""
         from .signing import load_public_key
 
+        is_file = Path(str(pubkey_path)).is_file()
         key_id, _pk = load_public_key(pubkey_path)
         keys = self._load()
         for entry in keys:
             if entry.get("key_id") == key_id:
                 return {**entry, "already_trusted": True}
+        default_label = Path(pubkey_path).name if is_file else f"key {key_id}"
         keys.append(
             {
                 "key_id": key_id,
-                "label": label or Path(pubkey_path).name,
-                "source": str(pubkey_path),
+                "label": label or default_label,
+                "source": str(pubkey_path) if is_file else "inline",
                 "added_at": time.strftime("%Y-%m-%d"),
             }
         )
         self._save(keys)
-        return {"key_id": key_id, "label": label or Path(pubkey_path).name}
+        return {"key_id": key_id, "label": label or default_label}
 
     def remove(self, key_id: str) -> dict:
         keys = self._load()
