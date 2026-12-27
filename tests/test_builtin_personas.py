@@ -71,6 +71,9 @@ def test_creator_preset_has_todo_and_search(tmp_path):
     names = _names(a, _ctx(tmp_path))
     assert {"read_file", "grep", "run_shell"} <= names
     assert a.requires_folder and a.subagents and not a.scheduling
+    # Knowledge-work subagent roles (§20): the creator fans out research and
+    # writing, not code implementation.
+    assert a.subagent_roles == ("researcher", "writer")
 
 
 def test_code_mode_preset_collapses_to_exec(tmp_path):

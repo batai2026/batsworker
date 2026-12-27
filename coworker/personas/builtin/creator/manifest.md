@@ -5,6 +5,7 @@ icon: sliders
 tagline: 创作与调试 coworker / skill / connector 插件
 requires_folder: true
 subagents: true
+subagent_roles: [researcher, writer]
 scheduling: false
 tools: [code_files, search, shell, todo]
 recommended_models: [anthropic:claude-opus-4-8, openai:gpt-5.6-sol]

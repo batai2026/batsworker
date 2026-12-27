@@ -272,3 +272,114 @@ def test_builtin_coding_roles_unaffected(tmp_path):
     from coworker.agents.code import code_agent
 
     assert code_agent().role_templates == ()
+
+
+# ---------------------------------------------- knowledge-work (non-coding) roles
+
+
+def test_general_roles_exist_alongside_coding_roles():
+    from coworker.agents.subagent_roles import GENERAL_ROLES
+
+    assert GENERAL_ROLES == ("researcher", "writer", "analyst")
+    assert set(GENERAL_ROLES) <= set(ROLES)
+    # The coding registry is unchanged: general roles are additive.
+    assert set(CODING_ROLES) & set(GENERAL_ROLES) == set()
+
+
+def test_general_role_tools_come_from_the_catalog(tmp_path):
+    """researcher/writer/analyst declare catalog capabilities — the same expansion
+    path (and the same write floor) custom templates use."""
+    from coworker.agents.subagent_roles import build_role_tools
+
+    researcher = build_role_tools("researcher", workspace=tmp_path)
+    names = {getattr(t, "__name__", "") for t in researcher}
+    assert {"read_file", "grep"} <= names  # files + search capabilities
+    assert "run_shell" not in names  # readonly profile, no shell capability
+
+    writer = build_role_tools("writer", workspace=tmp_path)
+    writer_names = {getattr(t, "__name__", "") for t in writer}
+    assert {"write_file", "read_file"} <= writer_names
+    assert "todo_write" in writer_names  # files + todo
+    assert "run_shell" not in writer_names
+
+    # analyst's shell capability needs an executor; without one it is skipped
+    analyst_no_exec = build_role_tools("analyst", workspace=tmp_path)
+    assert "run_shell" not in {getattr(t, "__name__", "") for t in analyst_no_exec}
+    analyst = build_role_tools("analyst", workspace=tmp_path, executor=object())
+    analyst_names = {getattr(t, "__name__", "") for t in analyst}
+    assert "run_shell" in analyst_names
+
+
+def test_manifest_accepts_general_roles_for_a_non_coding_persona(tmp_path):
+    """A writing/analysis persona declares subagents with the general roles — the
+    manifest validates them the same way it validates coding roles."""
+    from coworker.personas.manifest import parse_manifest
+
+    m = parse_manifest(
+        "---\n"
+        "id: analyst-p\n"
+        "name: Analyst\n"
+        "tools: [files, search]\n"
+        "subagents: true\n"
+        "subagent_roles: [researcher, analyst]\n"
+        "---\n"
+        "You analyze data.\n"
+    )
+    assert m.subagents is True
+    assert m.subagent_roles == ("researcher", "analyst")
+    agent = m.to_agent()
+    assert agent.subagent_roles == ("researcher", "analyst")
+
+
+def test_manifest_still_rejects_unknown_roles(tmp_path):
+    from coworker.personas.manifest import ManifestError, parse_manifest
+
+    with pytest.raises(ManifestError, match="unknown subagent role"):
+        parse_manifest(
+            "---\n"
+            "id: p\n"
+            "name: P\n"
+            "tools: [files]\n"
+            "subagents: true\n"
+            "subagent_roles: [writer, poet]\n"
+            "---\n"
+            "body\n"
+        )
+
+
+def test_non_coding_persona_spawns_a_general_role(tmp_path):
+    """End-to-end: an analyst persona's engine spawns its declared `researcher`
+    role and gets a grounded report back."""
+    from coworker.agents.base import Agent
+    from coworker.agent import build_engine
+
+    (tmp_path / "repo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "repo" / "notes.md").write_text(
+        "Q3 revenue: 42 units.\n", encoding="utf-8"
+    )
+    provider = ScriptedProvider(
+        [_text_turn("Research done: notes.md says Q3 revenue was 42 units.")]
+    )
+    agent = Agent(
+        name="analyst-p",
+        title="Analyst",
+        system_prompt="p",
+        requires_folder=True,
+        subagents=True,
+        subagent_roles=("researcher",),
+    )
+    engine = build_engine(agent=agent, workspace=tmp_path / "repo", provider=provider)
+    try:
+        host = engine.subagent_host
+        assert host is not None
+        assert set(host.allowed_roles) == {"researcher"}
+        assert "researcher" in host.role_registry
+        result = engine.registry.execute(
+            "spawn_subagent",
+            {"role": "researcher", "task": "What was Q3 revenue?"},
+        )
+        assert result["ok"] is True, result
+        assert result["role"] == "researcher"
+        assert "42 units" in result["summary"]
+    finally:
+        engine.executor.close()

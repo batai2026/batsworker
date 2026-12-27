@@ -304,7 +304,17 @@ def parse_manifest(
     legacy_code = legacy_family == "code"
     requires_folder = bool(meta.get("requires_folder", legacy_code))
     subagents = bool(meta.get("subagents", legacy_code))
-    valid_subagent_roles = ("explore", "implementer", "tester", "reviewer")
+    valid_subagent_roles: tuple[str, ...] = (
+        "explore",
+        "implementer",
+        "tester",
+        "reviewer",
+    )
+    # Knowledge-work roles (non-coding personas) — lazily imported to keep the
+    # manifest→agents import cycle broken, like load_role_templates above.
+    from ..agents.subagent_roles import GENERAL_ROLES as _general_roles
+
+    valid_subagent_roles = valid_subagent_roles + _general_roles
     # Custom role templates bundled with this persona (P2) extend the valid ids.
     valid_subagent_roles = valid_subagent_roles + tuple(
         sorted(extra_role_ids or ())

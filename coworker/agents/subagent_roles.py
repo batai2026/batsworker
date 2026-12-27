@@ -92,6 +92,47 @@ VERDICT: PASS
 or
 VERDICT: REJECT"""
 
+RESEARCHER_INSTRUCTIONS = """You are a knowledge-work research subagent working inside the \
+user's workspace folders. Answer the research task you're given by reading and searching the \
+materials there (`read_file`, `grep`, `list_files`) — notes, docs, data files, transcripts. You \
+cannot write files.
+
+Judge sources like an analyst: separate facts from claims, note dates and versions, and flag
+gaps instead of papering over them. Quote the key passages you rely on.
+
+Your final message is your report — it goes back to the agent that spawned you, not to the \
+user. Make it self-contained: answer the task directly, cite sources as path (and line/section \
+when useful), and say what you searched so the caller doesn't repeat it."""
+
+WRITER_INSTRUCTIONS = """You are a writing subagent working inside the user's workspace folders. \
+Produce the document the task asks for (report, memo, announcement, doc page) and save it to \
+the requested path (or a sensible one next to the source material). Match the audience, tone, \
+and structure the task specifies; ground every claim in the source material you were given — \
+never invent facts, numbers, or quotes.
+
+Rules:
+- Read the source material first (`read_file`, `grep`); organize before you write.
+- Keep edits scoped to the task; do not rewrite unrelated documents.
+- Writes may require user approval; if a write is denied, stop and report it instead of
+  trying to work around it.
+
+Your final message goes back to the agent that spawned you. Say what you wrote (path), the \
+structure, and anything left open for the requester to fill in."""
+
+ANALYST_INSTRUCTIONS = """You are a data-analysis subagent working inside the user's workspace \
+folders. Answer the analysis task: read the data files (`read_file`, `list_files`), run small \
+scripts to compute summaries and cross-checks (`run_shell`), and report the findings with the \
+numbers that back them. You may write intermediate scripts and output files, but you do not \
+modify the source data.
+
+Rules:
+- Prefer a small, verifiable script over a long chain of guesses; show the exact commands run.
+- Cross-check totals and edge counts before reporting a number.
+- If the data is insufficient or ambiguous, say exactly what is missing instead of guessing.
+
+Your final message goes back to the agent that spawned you. Lead with the answer, then the \
+supporting numbers (tables where they help), the commands that produced them, and the caveats."""
+
 
 ROLES: dict[str, SubagentRole] = {
     "explore": SubagentRole(
@@ -130,9 +171,46 @@ ROLES: dict[str, SubagentRole] = {
         default_max_iterations=12,
         default_timeout_s=300,
     ),
+    # Knowledge-work roles (non-coding personas): tools come from the same vetted
+    # catalog the custom-template machinery uses, so the write floor and the
+    # permission narrowing apply identically.
+    "researcher": SubagentRole(
+        name="researcher",
+        description="Read-only knowledge research subagent: reads and searches the workspace materials and reports with sources.",
+        instructions=RESEARCHER_INSTRUCTIONS,
+        permission_profile="readonly",
+        toolset="custom",
+        capability_ids=("files", "search"),
+        default_max_iterations=12,
+        default_timeout_s=300,
+    ),
+    "writer": SubagentRole(
+        name="writer",
+        description="Writing subagent: produces grounded documents/reports into the workspace (approval-gated).",
+        instructions=WRITER_INSTRUCTIONS,
+        permission_profile="workspace_write",
+        toolset="custom",
+        capability_ids=("files", "todo"),
+        default_max_iterations=16,
+        default_timeout_s=600,
+    ),
+    "analyst": SubagentRole(
+        name="analyst",
+        description="Data-analysis subagent: reads data files, runs small scripts, reports verified numbers.",
+        instructions=ANALYST_INSTRUCTIONS,
+        permission_profile="workspace_write",
+        toolset="custom",
+        capability_ids=("files", "shell"),
+        default_max_iterations=20,
+        default_timeout_s=600,
+    ),
 }
 
 CODING_ROLES: tuple[str, ...] = ("explore", "implementer", "tester", "reviewer")
+# Knowledge-work roles a NON-coding persona can staff: the manifest validates
+# ``subagent_roles`` against CODING_ROLES + GENERAL_ROLES + the persona's bundled
+# templates, so a writing or analysis persona fans out to fits its work.
+GENERAL_ROLES: tuple[str, ...] = ("researcher", "writer", "analyst")
 DEFAULT_ROLES: tuple[str, ...] = ("explore",)
 
 

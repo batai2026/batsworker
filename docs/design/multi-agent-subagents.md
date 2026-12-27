@@ -528,4 +528,58 @@ fetch-then-execute 地板看不到它），**它消耗的 token 也不计入父�
 不做 `blocks` 跨 space 链接：状态机与投影视图均按 space 键控，跨 space 依赖会让两个
 独立板的生命周期互相钩住；外部协作走开放面身份即可表达。
 
+## 20. 实施记录：非编码 persona 的通用子智能体角色
+
+### 20.1 设计
+
+P2 的自定义角色模板机制（parse/bundle/trait 校验/registry 过滤）本就 persona 无关——
+阻碍在于**内置角色全部是编码语境**（explore/implementer/tester/reviewer 的提示词与工具
+面都围绕 repo），非编码 persona 即使声明 `subagents: true` 也只能拿到“代码探索者”。
+本轮补上知识工作角色的内置集，与自定义模板同一条目录能力路径：
+
+| 角色 | profile | 目录能力 | 提示词语境 |
+|---|---|---|---|
+| `researcher` | readonly | `files` + `search` | 本地资料调研：读/搜 workspace 材料，引用出处，不写文件 |
+| `writer` | workspace_write | `files` + `todo` | 文档/报告/公告写作：先读材料再落笔，主张必须有源；写需审批 |
+| `analyst` | workspace_write | `files` + `shell` | 数据分析：读数据文件、跑小脚本交叉验证、报告带可复现命令；不改源数据 |
+
+- `GENERAL_ROLES = ("researcher", "writer", "analyst")`：与 `CODING_ROLES` 并行、不相交；
+  `manifest` 的 `subagent_roles` 校验集 = CODING + GENERAL + 本包自定义模板 id（懒导入，
+  保持 manifest→agents 循环断开）。
+- 三个角色用 `capability_ids` 声明工具（与自定义模板同路径）：catalog 的写地板、权限窄化、
+  审批桥全部原样生效——`researcher` 在子引擎 PLAN 模式下写调用被硬阻断。
+- 内置 persona 开箱示例：`creator`（插件创作）启用 `subagent_roles: [researcher, writer]`——
+  调研现有 bundle/目录 + 撰写文档，而不是误用代码探索者。
+
+### 20.2 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `coworker/agents/subagent_roles.py` | 三个通用角色的提示词 + ROLES 注册（capability_ids 声明）+ `GENERAL_ROLES` |
+| `coworker/personas/manifest.py` | `subagent_roles` 校验集加入 GENERAL_ROLES（懒导入 shim） |
+| `coworker/personas/builtin/creator/manifest.md` | `subagent_roles: [researcher, writer]` |
+| `tests/test_custom_roles.py` | 5 项新测试 |
+| `tests/test_builtin_personas.py` | creator 断言补 `subagent_roles` |
+
+### 20.3 验证结果
+
+- `pytest tests/test_custom_roles.py tests/test_builtin_personas.py -q`：**30 passed**
+  （GENERAL_ROLES 存在且与 CODING 不相交；researcher/writer/analyst 的目录能力展开与
+  写地板；analyst 无 executor 时 shell 能力跳过；非编码 persona 的 manifest 声明通过、
+  未知角色仍报错；creator traits 断言；端到端：analyst persona 的引擎 spawn `researcher`
+  得到带出处报告且 allowed_roles 过滤生效）。
+- 回归：`pytest tests/test_subagent_runtime.py tests/test_subagent.py tests/test_subagent_jobs.py
+  tests/test_persona_manifest.py tests/test_persona_registry.py tests/test_persona_loading.py -q`：
+  **95 passed**。
+- `ruff check`：All checks passed；`tools/typecheck.py`：ratchet 通过。
+
+### 20.4 收敛与遗留
+
+1. 通用角色用 catalog 既有能力组合（files/search/shell/todo），未新增 catalog 条目——平台
+   能力目录保持封闭（OPE-93 语义）。
+2. 语音/富媒体任务（语音输入产出文字、音频转写子任务）仍按 §12 排期：catalog 目前无
+   语音能力条目，需要新的 vetted capability（麦克风/转写）后才能声明对应角色。
+3. 自定义模板的签名分发（marketplace 渠道）仍按 §12 排期：模板随 persona bundle 走
+   `signing.py` 签名体系的现状不变。
+
 
