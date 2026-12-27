@@ -1,17 +1,22 @@
 """Media file inspection — the read-only half of the voice/media capability pair.
 
 `inspect_media` reports what an audio/image/video file IS (kind, duration, dimensions)
-without ever shipping its bytes anywhere. Pure standard library: no new dependencies, no
-network — the write-up of an audio file's CONTENT is the `voice` capability's
-`transcribe_audio`, which is a separate (egress-classed) decision.
+without ever shipping its bytes anywhere. `view_image` is the VISION half: it loads a
+workspace image into the model's context so a multimodal model can actually SEE it —
+the bytes stay in-session (as message content), never uploaded by this tool itself.
+Pure standard library: no new dependencies; the `voice` capability's
+`transcribe_audio` is the separate (egress-classed) decision for audio content.
 """
 
 from __future__ import annotations
 
+import base64
 import struct
 import wave
 from pathlib import Path
 from typing import Any, Optional
+
+from ..secrets import state_dir
 
 _DEFAULT_STATE_HINT = "unknown format — report the size and magic bytes only"
 
@@ -36,6 +41,16 @@ def resolve_within(workspace: str, roots: Optional[list], path: str) -> tuple[Pa
         except ValueError:
             continue
     raise ValueError("path escapes the session's directories")
+
+
+def _inside_state_dir(target: Path) -> bool:
+    """True when target is OpenWorker's own state directory — same refusal read_file
+    applies: state files must stay out of the model's context."""
+    try:
+        target.resolve().relative_to(state_dir().resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _wav_meta(path: Path) -> Optional[dict[str, Any]]:
@@ -136,7 +151,8 @@ def _kind_by_magic(path: Path) -> Optional[str]:
 
 
 def media_tools(workspace: str, roots: Optional[list] = None) -> list:
-    """The `media` capability: read-only inspection of audio/image/video files."""
+    """The `media` capability: read-only inspection of audio/image/video files, plus
+    `view_image` — load a workspace image into the model's context (vision)."""
 
     def inspect_media(path: str) -> dict[str, Any]:
         """Report what a media file IS: kind (audio/image/other), size, and whatever
@@ -177,4 +193,51 @@ def media_tools(workspace: str, roots: Optional[list] = None) -> list:
         result.update(meta)
         return result
 
-    return [inspect_media]
+    def view_image(path: str) -> dict[str, Any]:
+        """Load an image (png/jpeg/gif/webp, ≤5MB) from the workspace INTO your vision
+        context — use it when you need to actually SEE a screenshot, diagram, chart, or
+        photo, not just know its dimensions. Returns the image attached to this tool
+        result; describe what you see factually."""
+        try:
+            target, home = resolve_within(workspace, roots, path)
+        except ValueError as error:
+            return {"error": str(error)}
+        if not target.is_file():
+            return {"error": f"not a file: {path}"}
+        if _inside_state_dir(target):
+            return {"error": "refusing to read OpenWorker's own state directory"}
+        mime = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+        }.get(target.suffix.lower())
+        if mime is None:
+            return {
+                "error": (
+                    f"'{target.suffix}' is not a viewable image — supported: png,"
+                    " jpg, jpeg, gif, webp"
+                )
+            }
+        data = target.read_bytes()
+        if len(data) > 5 * 1024 * 1024:
+            return {
+                "error": (
+                    f"image exceeds the 5MB vision cap ({len(data)} bytes) —"
+                    " crop or compress it first"
+                )
+            }
+        encoded = base64.b64encode(data).decode("ascii")
+        return {
+            "path": str(target.relative_to(home))
+            if home == Path(workspace).resolve()
+            else str(target),
+            "format": mime.removeprefix("image/"),
+            "size_bytes": len(data),
+            # The engine lifts this sidecar into a vision message next to the tool
+            # result (never into the tool result's text, never truncated away).
+            "_image_url": f"data:{mime};base64,{encoded}",
+        }
+
+    return [inspect_media, view_image]

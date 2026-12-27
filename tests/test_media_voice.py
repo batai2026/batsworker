@@ -84,7 +84,7 @@ def test_media_capability_is_vetted_and_read_only():
 
     cap = CATALOG["media"]
     assert cap.risk == (RiskClass.READ,)
-    assert [t.__name__ for t in media_tools("/tmp")] == ["inspect_media"]
+    assert [t.__name__ for t in media_tools("/tmp")] == ["inspect_media", "view_image"]
 
 
 def test_inspect_media_wav_metadata(ws):
@@ -218,6 +218,115 @@ def test_transcribe_language_hint_rides_along(ws, monkeypatch):
     result = voice_tools(str(ws))[0]("clip.wav", language="es")
     assert result["text"] == "hola"
     assert captured["language"] == "es"
+
+
+# ----------------------------------------------------------------- view_image
+
+
+def test_view_image_returns_the_data_url_sidecar(ws):
+    img = ws / "shot.png"
+    _write_png(img)
+    result = media_tools(str(ws))[0]("shot.png")  # inspect_media stays metadata-only
+    assert "_image_url" not in result
+
+    tools = {t.__name__: t for t in media_tools(str(ws))}
+    viewed = tools["view_image"]("shot.png")
+    assert viewed["format"] == "png"
+    assert viewed["_image_url"].startswith("data:image/png;base64,")
+    assert viewed["size_bytes"] > 0
+
+
+def test_view_image_refuses_non_images_escapes_and_state_dir(ws, tmp_path, monkeypatch):
+    tools = {t.__name__: t for t in media_tools(str(ws))}
+    (ws / "doc.txt").write_text("text", encoding="utf-8")
+    assert "not a viewable image" in tools["view_image"]("doc.txt")["error"]
+    assert "error" in tools["view_image"]("../outside.png")
+
+    # Real overlap shape: the session workspace LIVES under the state dir (the
+    # manager's default workspace does), so a workspace-relative path can reach
+    # state files — the state-dir refusal must fire before anything is read.
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
+    from coworker.secrets import state_dir as _sd
+
+    state_ws = _sd() / "workspaces" / "w1"
+    state_ws.mkdir(parents=True, exist_ok=True)
+    state_img = state_ws / "sneaky.png"
+    _write_png(state_img)
+    state_tools = {t.__name__: t for t in media_tools(str(state_ws))}
+    assert "state directory" in state_tools["view_image"]("sneaky.png")["error"]
+
+
+def test_record_result_lifts_the_image_into_a_vision_message(ws):
+    """The engine turns a tool result's `_image_url` sidecar into a user vision
+    message right after the tool result — and the base64 never lands in the tool
+    message's text (where it would be truncated and unreadable)."""
+    from coworker.engine import TurnEngine
+    from coworker.permissions import PermissionEngine, Mode
+    from coworker.providers import ProviderClient, ModelCapabilities
+    from coworker.tools.media import media_tools
+
+    class _Noop(ProviderClient):
+        def complete(self, **kwargs):
+            raise NotImplementedError
+
+        def capabilities(self, model):
+            return ModelCapabilities()
+
+    img = ws / "shot.png"
+    _write_png(img)
+    engine = TurnEngine(
+        provider=_Noop(),
+        registry=type("R", (), {"names": staticmethod(lambda: [])})(),
+        permissions=PermissionEngine(workspace_root=ws, mode=Mode.INTERACTIVE),
+        model="m",
+    )
+    tools = {t.__name__: t for t in media_tools(str(ws))}
+    result = tools["view_image"]("shot.png")
+    call = type("TC", (), {"id": "call_v", "name": "view_image", "arguments": {"path": "shot.png"}})()
+    engine._record_result(call, result, "ok")
+
+    tool_msg = next(m for m in engine.messages if m.get("role") == "tool")
+    assert "base64" not in tool_msg["content"]  # the payload never rides the text
+    vision = next(m for m in engine.messages if m.get("role") == "user")
+    parts = vision["content"]
+    assert parts[0]["type"] == "image_url"
+    assert parts[0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_anthropic_folds_the_vision_message_next_to_the_tool_result():
+    """Provider parity: the tool-result user message and the vision message fold into
+    ONE user message whose content starts with the tool_result blocks (Anthropic's
+    ordering rule) and carries the image block after them."""
+    from coworker.providers.anthropic_provider import convert_messages
+
+    messages = [
+        {"role": "user", "content": "look at the screenshot"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "call_v", "type": "function", "function": {"name": "view_image", "arguments": "{}"}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_v", "content": "image loaded"},
+        {
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                {"type": "text", "text": "(the image above is the result of tool 'view_image')"},
+            ],
+        },
+    ]
+    _system, converted = convert_messages(messages)
+    folded = [m for m in converted if m["role"] == "user" and any(
+        b.get("type") == "tool_result" for b in m["content"]
+    )]
+    assert len(folded) == 1
+    content = folded[0]["content"]
+    assert content[0]["type"] == "tool_result"  # tool_result blocks come first
+    image_blocks = [b for b in content if b.get("type") == "image"]
+    assert len(image_blocks) == 1
+    assert image_blocks[0]["source"]["data"] == "AAAA"
 
 
 # ---------------------------------------------------------------- transcriber
