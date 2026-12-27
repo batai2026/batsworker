@@ -425,6 +425,8 @@ export const zhCards = {
   "Signed by a key you trust.": "由你信任的密钥签名。",
   "Signed · key unverified": "已签名 · 密钥未验证",
   "Signed, but no key was provided to verify who signed it.": "已签名，但未提供可用于验证签名者身份的密钥。",
+  "Public key (optional) — pins the bundle signature": "公钥（可选）——锁定分发包签名",
+  "Paste the author's minisign public key to verify the signature; a mismatch refuses the install": "粘贴作者的 minisign 公钥以校验签名；不匹配则拒绝安装",
   "skip anyway": "仍然跳过",
   "Skip setup": "跳过设置",
   "Slack DM (connect Slack later)": "Slack 私信（稍后连接 Slack）",

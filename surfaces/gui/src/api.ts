@@ -1451,7 +1451,20 @@ export async function exportPersona(
 }
 
 export async function installPersona(
-  body: { dir?: string; git_url?: string; gallery_slug?: string; zip_b64?: string; filename?: string },
+  body: {
+    dir?: string;
+    git_url?: string;
+    gallery_slug?: string;
+    zip_b64?: string;
+    filename?: string;
+    // Pinned signature verification: the author's minisign public key (two lines of
+    // text or a local path). With it, a bundle that does not verify is refused.
+    expected_pubkey?: string;
+    // git cache freshness: refresh when the remote HEAD moved (default true);
+    // force re-clones unconditionally.
+    refresh?: boolean;
+    force?: boolean;
+  },
 ): Promise<{ ok: boolean; consent?: PersonaConsent[]; personas?: Persona[]; error?: string }> {
   const res = await fetch(`${httpBase()}/v1/personas/install`, {
     method: "POST",

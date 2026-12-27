@@ -35,6 +35,9 @@ export function PersonasTab({ onOpenPersona }: { onOpenPersona?: (id: string) =>
   const [internal, setInternal] = useState(false);
   const [mode, setMode] = useState<"git" | "dir" | "zip">("git");
   const [src, setSrc] = useState("");
+  // Optional pinned public key (minisign text) for the git install: when present the
+  // server verifies the bundle signature and refuses a mismatch (fail closed).
+  const [pubkey, setPubkey] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [consent, setConsent] = useState<PersonaConsent[] | null>(null);
@@ -130,7 +133,10 @@ export function PersonasTab({ onOpenPersona }: { onOpenPersona?: (id: string) =>
     setBusy(true);
     setMsg(null);
     setConsent(null);
-    const r = await installPersona({ git_url: src.trim() });
+    const r = await installPersona({
+      git_url: src.trim(),
+      ...(pubkey.trim() ? { expected_pubkey: pubkey.trim() } : {}),
+    });
     setBusy(false);
     if (!r.ok) {
       setMsg(r.error || "install failed");
@@ -140,6 +146,7 @@ export function PersonasTab({ onOpenPersona }: { onOpenPersona?: (id: string) =>
     if (r.personas) setPersonas(r.personas);
     setMsg(`Installed ${(r.consent || []).length} coworker(s) — review and enable below.`);
     setSrc("");
+    setPubkey("");
   };
 
   const unshipped = personas.filter((p) => p.ships === false);
@@ -353,6 +360,28 @@ export function PersonasTab({ onOpenPersona }: { onOpenPersona?: (id: string) =>
               channels.
             </span>
           </div>
+          {mode === "git" && (
+            <div className="mt-3" data-testid="persona-pubkey-block">
+              <label
+                className="block text-[12px] text-muted mb-1"
+                htmlFor="persona-pubkey-input"
+              >
+                {t("Public key (optional) — pins the bundle signature")}
+              </label>
+              <textarea
+                id="persona-pubkey-input"
+                data-testid="persona-pubkey-input"
+                rows={2}
+                className="w-full min-w-0 px-3 py-2 rounded-lg border border-line bg-paper text-[12px] text-ink outline-none focus:border-accent font-mono"
+                placeholder={t(
+                  "Paste the author's minisign public key to verify the signature; a mismatch refuses the install",
+                )}
+                value={pubkey}
+                onChange={(e) => setPubkey(e.target.value)}
+                spellCheck={false}
+              />
+            </div>
+          )}
         </div>
       )}
       {msg && <div className="text-[13px] text-muted mt-2.5">{msg}</div>}

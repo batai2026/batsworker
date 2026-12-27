@@ -577,9 +577,13 @@ class PersonaRegistry:
         cache_base: Optional[str | Path] = None,
         clone=None,
         expected_pubkey: Optional[str] = None,
+        refresh: bool = True,
+        force: bool = False,
     ) -> list[dict]:
         """Clone a persona repo and install its personas (disabled pending consent).
-        ``expected_pubkey`` pins signature verification (catalog installs)."""
+        ``expected_pubkey`` pins signature verification (catalog installs).
+        ``refresh`` (default on) compares the cached clone's HEAD with the remote
+        HEAD and updates it when they differ; ``force`` re-clones unconditionally."""
         from .loading import clone_persona_repo, git_clone
 
         base = (
@@ -590,7 +594,13 @@ class PersonaRegistry:
                 / "persona-cache"
             )
         )
-        dest = clone_persona_repo(url, base, clone=clone or git_clone)
+        dest = clone_persona_repo(
+            url,
+            base,
+            clone=clone or git_clone,
+            refresh=refresh,
+            force=force,
+        )
         return self.install_from_dir(dest, expected_pubkey=expected_pubkey)
 
 

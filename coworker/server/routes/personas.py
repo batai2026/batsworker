@@ -43,7 +43,12 @@ def build_personas_router(manager: SessionManager) -> APIRouter:
         try:
             if body.get("git_url"):
                 summaries = reg.install_from_git(
-                    str(body["git_url"]), expected_pubkey=pin
+                    str(body["git_url"]),
+                    expected_pubkey=pin,
+                    # Cache freshness: a cached clone is refreshed when the remote HEAD
+                    # moved; `force` re-clones unconditionally (skip the ls-remote check).
+                    refresh=bool(body.get("refresh", True)),
+                    force=bool(body.get("force", False)),
                 )
             elif body.get("dir"):
                 summaries = reg.install_from_dir(str(body["dir"]), expected_pubkey=pin)

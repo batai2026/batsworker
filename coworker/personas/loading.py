@@ -83,21 +83,136 @@ def git_clone(
     )
 
 
+def git_remote_head(url: str) -> str | None:
+    """The remote HEAD commit of `url` (`git ls-remote`) — the git analogue of an
+    ETag: cheap, and enough to tell whether a cached clone is stale. None when the
+    remote cannot be reached (the caller then keeps the cached copy)."""
+    try:
+        out = subprocess.run(
+            ["git", "ls-remote", url, "HEAD"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    lines = (out.stdout or "").strip().splitlines()
+    if not lines:
+        return None
+    parts = lines[0].split()
+    return parts[0] if parts else None
+
+
+def git_local_head(dest: Path) -> str | None:
+    """The cached clone's HEAD commit, or None when it is not a git checkout."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(dest), "rev-parse", "HEAD"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return (out.stdout or "").strip() or None
+
+
+def git_update(url: str, dest: Path) -> None:
+    """Fast-forward a shallow cached clone to the remote HEAD (fetch + hard reset)."""
+    subprocess.run(
+        ["git", "-C", str(dest), "fetch", "--depth", "1", "origin", "HEAD"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    subprocess.run(
+        ["git", "-C", str(dest), "reset", "--hard", "FETCH_HEAD"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+
 def cache_dir_for(url: str, base: Path) -> Path:
-    """A stable cache directory for a git URL (sanitized last path segment + short hash)."""
+    """A stable cache directory for a git URL (sanitized last path segment + short hash).
+    The slug is capped so a long repo name / local path URL cannot push the cache
+    path past Windows' path-length limit."""
     import hashlib
 
     slug = url.rstrip("/").split("/")[-1].removesuffix(".git") or "persona"
-    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in slug)
+    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in slug)[:48] or "persona"
     digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
     return base / f"{slug}-{digest}"
 
 
+def _force_rmtree(path: Path) -> None:
+    """Remove a cached clone even when Windows marked git objects read-only."""
+    import os
+    import shutil
+    import stat
+    import sys
+
+    def _clear(func, p, _exc) -> None:
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear)
+    else:  # pragma: no cover - py<3.12
+        shutil.rmtree(path, onerror=_clear)
+
+
 def clone_persona_repo(
-    url: str, base: Path, *, clone: Callable[[str, Path], None] = git_clone
+    url: str,
+    base: Path,
+    *,
+    clone: Callable[[str, Path], None] = git_clone,
+    refresh: bool = True,
+    force: bool = False,
+    remote_head: Callable[[str], str | None] | None = None,
+    local_head: Callable[[Path], str | None] | None = None,
+    update: Callable[[str, Path], None] | None = None,
 ) -> Path:
-    """Clone (or reuse) a persona repo under ``base`` and return its directory."""
+    """Clone (or reuse) a persona repo under ``base`` and return its directory.
+
+    Cache freshness: when a cached clone exists its HEAD is compared with the remote
+    HEAD (``git ls-remote`` — the git analogue of an ETag) and the clone is updated
+    when they differ. ``force`` re-clones unconditionally; ``refresh=False`` keeps the
+    old use-the-cache behaviour. Any probe/update failure keeps the cached copy — a
+    stale clone beats a failed install (and an offline re-install still works).
+    """
     dest = cache_dir_for(url, base)
     if not dest.is_dir():
         clone(url, dest)
+        return dest
+    if force:
+        _force_rmtree(dest)
+        clone(url, dest)
+        return dest
+    if not refresh:
+        return dest
+    probe = remote_head or git_remote_head
+    try:
+        remote = probe(url)
+        if remote is None:
+            return dest
+        local = (local_head or git_local_head)(dest)
+        if local == remote:
+            return dest
+        (update or git_update)(url, dest)
+    except Exception:
+        return dest  # best-effort refresh: keep what we have on any failure
     return dest

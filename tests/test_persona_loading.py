@@ -82,6 +82,189 @@ def test_install_from_git_uses_injected_clone(tmp_path):
     assert "acme-ops" in reg.ids()
 
 
+def test_install_from_git_forwards_refresh_and_force(tmp_path, monkeypatch):
+    from coworker.personas import loading
+
+    seen: dict = {}
+
+    def fake_clone_repo(url, base, *, clone=None, refresh=True, force=False, **kw):
+        seen.update(url=url, refresh=refresh, force=force)
+        d = tmp_path / "bundle"
+        d.mkdir(exist_ok=True)
+        (d / "acme.md").write_text(THIRD_PARTY, encoding="utf-8")
+        return d
+
+    monkeypatch.setattr(loading, "clone_persona_repo", fake_clone_repo)
+    reg = PersonaRegistry(state_path=tmp_path / "personas.json")
+    summaries = reg.install_from_git(
+        "https://example.com/acme/persona.git", refresh=False, force=True
+    )
+    assert seen == {
+        "url": "https://example.com/acme/persona.git",
+        "refresh": False,
+        "force": True,
+    }
+    assert [s["id"] for s in summaries] == ["acme-ops"]
+
+
+# ------------------------------------------------------------- git cache freshness
+
+
+def test_clone_cache_refreshes_when_remote_head_moved(tmp_path):
+    from coworker.personas.loading import cache_dir_for, clone_persona_repo
+
+    base = tmp_path / "cache"
+    url = "https://gitea.example/team/persona.git"
+    calls = {"clone": 0, "update": 0}
+
+    def fake_clone(u, dest):
+        calls["clone"] += 1
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "manifest.md").write_text("v1", encoding="utf-8")
+
+    def fake_update(u, dest):
+        calls["update"] += 1
+        (dest / "manifest.md").write_text("v2", encoding="utf-8")
+
+    dest = clone_persona_repo(url, base, clone=fake_clone)
+    assert dest.is_dir() and calls["clone"] == 1
+    assert dest == cache_dir_for(url, base)
+
+    # Same remote HEAD → the cached clone is reused untouched
+    clone_persona_repo(
+        url,
+        base,
+        clone=fake_clone,
+        remote_head=lambda u: "aaa",
+        local_head=lambda d: "aaa",
+        update=fake_update,
+    )
+    assert calls["update"] == 0
+
+    # Remote moved → updated in place
+    clone_persona_repo(
+        url,
+        base,
+        clone=fake_clone,
+        remote_head=lambda u: "bbb",
+        local_head=lambda d: "aaa",
+        update=fake_update,
+    )
+    assert calls["update"] == 1
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "v2"
+
+
+def test_clone_cache_keeps_cached_copy_when_remote_unreachable(tmp_path):
+    from coworker.personas.loading import clone_persona_repo
+
+    base = tmp_path / "cache"
+    url = "https://gitea.example/team/persona.git"
+    updated: list = []
+
+    def fake_clone(u, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "manifest.md").write_text("v1", encoding="utf-8")
+
+    dest = clone_persona_repo(url, base, clone=fake_clone)
+    clone_persona_repo(
+        url,
+        base,
+        clone=fake_clone,
+        remote_head=lambda u: None,  # offline / unreachable
+        local_head=lambda d: "aaa",
+        update=lambda u, d: updated.append(d),
+    )
+    assert updated == []
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "v1"
+
+
+def test_clone_cache_force_reclones(tmp_path):
+    from coworker.personas.loading import clone_persona_repo
+
+    base = tmp_path / "cache"
+    url = "https://gitea.example/team/persona.git"
+    clones: list = []
+
+    def fake_clone(u, dest):
+        clones.append(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "manifest.md").write_text(f"clone-{len(clones)}", encoding="utf-8")
+
+    dest = clone_persona_repo(url, base, clone=fake_clone)
+    clone_persona_repo(url, base, clone=fake_clone, force=True)
+    assert len(clones) == 2
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "clone-2"
+
+
+def test_clone_cache_refresh_false_skips_the_probe(tmp_path):
+    from coworker.personas.loading import clone_persona_repo
+
+    base = tmp_path / "cache"
+    url = "https://gitea.example/team/persona.git"
+    probed: list = []
+
+    def fake_clone(u, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "manifest.md").write_text("v1", encoding="utf-8")
+
+    clone_persona_repo(url, base, clone=fake_clone)
+    clone_persona_repo(
+        url,
+        base,
+        clone=fake_clone,
+        refresh=False,
+        remote_head=lambda u: probed.append(u) or "zzz",
+        update=lambda u, d: None,
+    )
+    assert probed == []
+
+
+def test_clone_cache_real_git_refreshes_on_new_commit(tmp_path):
+    """Real git: a second install from the same URL picks up a new commit."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+
+    from coworker.personas.loading import clone_persona_repo
+
+    repo = tmp_path / "remote"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(
+            ["git", *args],
+            cwd=str(repo),
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (repo / "manifest.md").write_text("v1", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "v1")
+
+    cache = tmp_path / "cache"
+    url = str(repo)
+    dest = clone_persona_repo(url, cache)
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "v1"
+
+    (repo / "manifest.md").write_text("v2", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "v2")
+    dest = clone_persona_repo(url, cache)
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "v2"
+
+    # force=True re-clones even when the HEAD already matches
+    dest = clone_persona_repo(url, cache, force=True)
+    assert (dest / "manifest.md").read_text(encoding="utf-8") == "v2"
+
+
 def test_invalid_third_party_manifest_fails_loud(tmp_path):
     bad = "---\nid: broken\ntools: [does_not_exist]\n---\nbody\n"
     reg = PersonaRegistry(state_path=tmp_path / "personas.json")
