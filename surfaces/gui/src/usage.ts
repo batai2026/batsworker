@@ -8,7 +8,7 @@ import type { ConversationMessage } from "./api";
 import type { SessionUsage, TurnUsage } from "./types";
 
 export function emptyUsage(): SessionUsage {
-  return { byModel: {}, context: 0 };
+  return { byModel: {}, context: 0, subagent: 0 };
 }
 
 const num = (v: any): number => {
@@ -28,6 +28,12 @@ export function addTurnUsage(prev: SessionUsage, raw: any): SessionUsage {
   };
   const key = turn.model || "unknown";
   const cur = prev.byModel[key];
+  // `subagent_tokens` is a cumulative LEVEL (child runs absorbed by the engine) —
+  // the latest report wins, and an older report stays when a later sidecar omits it.
+  const subagent =
+    typeof raw.subagent_tokens === "number" && Number.isFinite(raw.subagent_tokens)
+      ? Math.max(0, Math.floor(raw.subagent_tokens))
+      : prev.subagent || 0;
   return {
     byModel: {
       ...prev.byModel,
@@ -42,6 +48,7 @@ export function addTurnUsage(prev: SessionUsage, raw: any): SessionUsage {
     // Prompt-side total of the LATEST round-trip = what currently sits in the
     // context window (not a sum — each request resends the whole history).
     context: turn.input + turn.cache_read + turn.cache_write,
+    subagent,
   };
 }
 
@@ -60,6 +67,21 @@ export function totalTokens(u: SessionUsage): number {
     (sum, t) => sum + t.input + t.output + t.cache_read + t.cache_write,
     0,
   );
+}
+
+/** Share of prompt tokens served from cache, 0–100 (null when nothing reported). */
+export function cacheHitRate(u: SessionUsage): number | null {
+  let input = 0;
+  let read = 0;
+  let write = 0;
+  for (const t of Object.values(u.byModel)) {
+    input += t.input;
+    read += t.cache_read;
+    write += t.cache_write;
+  }
+  const denom = input + read + write;
+  if (denom <= 0) return null;
+  return Math.round((read / denom) * 100);
 }
 
 /** 980 → "980", 12_400 → "12.4k", 982_000 → "982k", 1_240_000 → "1.24M". */

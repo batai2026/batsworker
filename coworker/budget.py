@@ -58,7 +58,14 @@ class BudgetStore:
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
 
-    def record(self, *, session_id: str, task_id: Optional[str], tokens: int) -> None:
+    def record(
+        self,
+        *,
+        session_id: str,
+        task_id: Optional[str],
+        tokens: int,
+        model: Optional[str] = None,
+    ) -> None:
         if tokens <= 0:
             return
         with self._lock:
@@ -71,17 +78,45 @@ class BudgetStore:
             if task_id:
                 data.setdefault("tasks", {})
                 data["tasks"][task_id] = int(data["tasks"].get(task_id, 0)) + tokens
+            if model:
+                data.setdefault("by_model", {})
+                data["by_model"][model] = int(data["by_model"].get(model, 0)) + tokens
             self._save(data)
 
     def day_total(self, day: Optional[str] = None) -> int:
         data = self._load()
         return int(data.get("daily", {}).get(day or _today(), 0))
 
+    def daily_history(self) -> dict[str, int]:
+        """{date: tokens} for every recorded day (sorted ascending) — the P2 usage
+        panel's daily ledger."""
+        data = self._load()
+        daily = data.get("daily", {})
+        if not isinstance(daily, dict):
+            return {}
+        return {str(k): int(v) for k, v in sorted(daily.items())}
+
+    def session_totals(self) -> dict[str, int]:
+        """{session_id: tokens} for every recorded session — the P2 usage panel's
+        per-conversation ledger."""
+        data = self._load()
+        sessions = data.get("sessions", {})
+        if not isinstance(sessions, dict):
+            return {}
+        return {str(k): int(v) for k, v in sessions.items()}
+
     def session_total(self, session_id: str) -> int:
         return int(self._load().get("sessions", {}).get(session_id, 0))
 
     def task_total(self, task_id: str) -> int:
         return int(self._load().get("tasks", {}).get(task_id, 0))
+
+    def model_totals(self) -> dict[str, int]:
+        """All-time tokens per model id (the `by_model` accumulation) — feeds the
+        cross-session usage panel."""
+        data = self._load()
+        by_model = data.get("by_model", {})
+        return {k: int(v) for k, v in by_model.items()} if isinstance(by_model, dict) else {}
 
 
 class BudgetGuard:
@@ -106,10 +141,13 @@ class BudgetGuard:
         self.task_limit = task_limit
         self.daily_limit = daily_limit
 
-    def record(self, tokens: int) -> None:
+    def record(self, tokens: int, model: Optional[str] = None) -> None:
         try:
             self.store.record(
-                session_id=self.session_id, task_id=self.task_id, tokens=tokens
+                session_id=self.session_id,
+                task_id=self.task_id,
+                tokens=tokens,
+                model=model,
             )
         except Exception:
             pass  # a broken budget store must never break the turn

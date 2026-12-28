@@ -128,16 +128,23 @@ hover：Context window 64% full — 128k of 200k · auto-compact at 160k tokens
 | P0.1 | `surfaces/gui/src/App.tsx` | 读 `compaction_threshold_pct` / `compaction_cap_tokens` 传入 Composer | ✅ |
 | P0.1 | `surfaces/gui/src/i18n/zh/shell.ts` | 3 个 zh key | ✅ |
 | P0.1 | `surfaces/gui/src/usage.test.ts`、`e2e/usage-chip.spec.ts` | 纯函数测试 + e2e 阈值/刻度断言 | ✅ |
-| P0.2 | `coworker/server/manager_settings.py` | `get_settings()` 增 `session_token_budget`、`daily_token_budget` | 📋 |
-| P0.2 | `coworker/server/routes/sessions.py`（或新 route） | `GET /v1/sessions/{id}/budget` → `{session_used, daily_used}` | 📋 |
-| P0.2 | `coworker/server/manager*.py`（get_engine 处） | 交互式会话按配置挂 `BudgetGuard(session_limit, daily_limit)` | 📋 |
-| P0.2 | `surfaces/gui/src/usage.ts`、`Composer.tsx`、`App.tsx` | `budgetFraction` / `budgetLevel`；popover 预算区；`/budget` 拉取与传参 | 📋 |
-| P0.2 | `surfaces/gui/src/i18n/zh/*`、测试 | zh key、单测、e2e | 📋 |
+| P0.2 | `coworker/server/manager_settings.py` | `get_settings()` 增 `session_token_budget`、`daily_token_budget` | ✅ |
+| P0.2 | `coworker/server/routes/sessions.py`（或新 route） | `GET /v1/sessions/{id}/budget` → `{session_used, daily_used}` | ✅ |
+| P0.2 | `coworker/server/manager*.py`（get_engine 处） | 交互式会话按配置挂 `BudgetGuard(session_limit, daily_limit)` | ✅ |
+| P0.2 | `surfaces/gui/src/usage.ts`、`Composer.tsx`、`App.tsx` | `budgetPercent` / `budgetLevel`；popover 预算区；`/budget` 拉取与传参 | ✅ |
+| P0.2 | `surfaces/gui/src/i18n/zh/*`、测试 | zh key、单测、e2e | ✅ |
+| P1 | `coworker/engine.py` | `_subagent_tokens` 累计 → usage sidecar `subagent_tokens`；`budget.record(..., model=)`；压缩前后估算与 COMPACTED 事件/notice 字段 | ✅ |
+| P1 | `coworker/budget.py` | `record(..., model=None)` 的 `by_model` 累计；`model_totals` / `daily_history` / `session_totals` | ✅ |
+| P1 | `surfaces/gui/src/components/Composer.tsx`、`usage.ts` | 恢复 `SHOW_SESSION_TOTALS` 明细；`cacheHitRate`；子智能体行；累计说明；「Usage history…」链接 | ✅ |
+| P2 | `coworker/server/routes/observability.py`、`manager.py` | `GET /v1/usage/overview`（`manager.budget_overview`） | ✅ |
+| P2 | `surfaces/gui/src/components/UsageSection.tsx`（新）、`SettingsView.tsx` | Settings ▸ Usage 面板（今日 / 按模型 / 按协作者 / 每日历史 / 会话）；`usage` 页签 | ✅ |
 
 ## 5. 约束与风险
 
 - **不显示美元**：既有 owner 决定（成本客户端不可知），保持 tokens only。
-- **`SHOW_SESSION_TOTALS=false` 是 owner 叫停**：恢复需 owner 同意；P0 全部不依赖它。
+- **`SHOW_SESSION_TOTALS`**：2026-08-24 owner 叫停后于 2026-12-28 在本轮（P1）经 owner
+  要求恢复——popover 重新展示按模型累计 + cache 命中率 + 「非账单」文案，折叠态仍只写
+  上下文用量。
 - **诚实规则**：provider 未报 usage 时不计、不估算；估算（chars/4）只用于压缩触发。
 - 性能：popover 仅打开时计算，`usage.ts` 纯函数 O(模型数)。
 - 精度差异：`context` 是最近一轮 prompt 侧实测值；多模型切换时窗口按当前模型重算。
@@ -186,3 +193,40 @@ hover：Context window 64% full — 128k of 200k · auto-compact at 160k tokens
   2 passed；`e2e/usage-chip.spec.ts` **3/3**（fixture 配置 20k/100k 上限，预算区渲染
   `17k of 20k · 85%` 与 `30k of 100k · 30%`）；路由基线 **245 routes**；ruff / tsc / i18n 全绿；
   `typecheck` ratchet **397 == 397**。
+
+### 2026-12-28 — P1 会话累计恢复 + 子智能体 tokens + 压缩可视化（落地）
+
+- **会话累计恢复**：`UsageChip` 的 `SHOW_SESSION_TOTALS` 开关移除（按 owner 要求恢复）——
+  popover 重新展示「Session totals」按模型明细（Uncached input / Cache reads / Cache writes /
+  Total input / Output），新增 **Cache hit rate**（`cacheHitRate`：cache_read / (input+cache_read+
+  cache_write)）与累计说明（“Cumulative — every turn re-sends the history, so this is not a bill.”）；
+  折叠态仍保持上下文用量（不展示累计）。
+- **子智能体 tokens**：`TurnEngine._subagent_tokens` 累计子运行吸收的 tokens，作为 **level**
+  写入 `assistant_message` 事件 payload 与持久化消息 usage sidecar 的 `subagent_tokens`（为 0 时
+  省略，旧 payload 字节不变）；GUI `SessionUsage.subagent` 取最新值（缺省沿用旧值），popover
+  在累计区下显示 `Subagent runs {n} tokens`（`data-testid="usage-subagent-row"`）。
+- **压缩前后可视化**：`_compact_now` 在应用压缩前取 `before`（`_last_context_tokens` 或
+  `estimate_tokens(outbound)`），应用后取 `after`，写入 `COMPACTED` 事件的
+  `before_tokens / after_tokens / freed_tokens` 与持久化 notice 字段，并把
+  ` (96k → 12k tokens, freed 84k)` 后缀拼入 notice 文本（live 与 reload 都可见）。
+- **P2 跨会话用量面板**：`BudgetStore.record(..., model=)` 增 `by_model` 累计（引擎每轮传
+  `model=self.model`），新增 `model_totals()` / `daily_history()` / `session_totals()`；
+  `manager.budget_overview()` + `GET /v1/usage/overview`（路由基线 **246 routes**）；
+  GUI 新增 Settings ▸ **Usage** 页签（`UsageSection.tsx`）：今日总量+日预算、按模型、
+  按协作者（用 `/v1/sessions` 的 `agent` 将对账表聚合成 persona）、每日历史（最近 14 天）、
+  会话 Top 10；用量 popover 新增「Usage history…」链接跳到该页签。
+- 测试：`test_budget.py` **17 passed**（新增 by_model/history/session_totals、overview 与
+  REST `/v1/usage/overview`）；`test_compaction_engine.py` 新增 `test_compacted_event_carries_before_after_numbers`；
+  `test_subagent_runtime.py` 扩 `test_parent_engine_absorbs_child_handoff`（`_subagent_tokens` +
+  `_assistant_message` sidecar）；三文件共 **43 passed**。`usage.test.ts` 新增 subagent level 与
+  cacheHitRate 用例（**15 passed**）；全量 vitest **50 文件 / 253 tests**；`e2e/usage-chip.spec.ts`
+  **4/4**（含 Settings ▸ Usage 面板）；`e2e/settings.spec.ts` **7/7**；ruff / tsc / i18n 全绿；
+  `typecheck` ratchet **397 == 397**。
+
+### P1/P2 遗留与说明
+
+- `by_model` 只统计父会话每一轮的 provider usage（子智能体 tokens 有自己的 sidecar；
+  知道子模型前不计入 by_model）；子智能体 tokens 通过 `Subagent runs` 行单独展示。
+- 压缩前后数字是估算值（`compaction.estimate_tokens`，chars/4）；`before` 优先用上一轮实测
+  prompt-side 总量。
+

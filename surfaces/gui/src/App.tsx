@@ -1283,6 +1283,8 @@ export function App() {
               modelReady={modelReady}
               onConnectModel={openModelSetup}
               onOpenMemory={() => openSettings("memory")}
+              // P2: the usage popover's “Usage history…” link opens Settings ▸ Usage.
+              onOpenUsage={() => openSettings("usage")}
               onConfigureVoiceInput={() => openSettings("voice")}
               onSend={send}
               onInterrupt={interrupt}

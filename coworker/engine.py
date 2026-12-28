@@ -139,6 +139,28 @@ async def _deny_all(_request: PermissionRequest) -> ApprovalOutcome:
     return ApprovalOutcome.DENY
 
 
+def _short_tokens(n: int) -> str:
+    """Compact token count for the compaction notice: 96_000 → '96k'."""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}".rstrip("0").rstrip(".") + "M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}".rstrip("0").rstrip(".") + "k"
+    return str(n)
+
+
+def _compaction_delta_suffix(stats: dict[str, int]) -> str:
+    """' (96k → 12k tokens, freed 84k)' when the numbers are known, else ''."""
+    before = int(stats.get("before_tokens") or 0)
+    after = int(stats.get("after_tokens") or 0)
+    freed = int(stats.get("freed_tokens") or 0)
+    if before <= 0:
+        return ""
+    return (
+        f" ({_short_tokens(before)} → {_short_tokens(after)} tokens, freed"
+        f" {_short_tokens(freed)})"
+    )
+
+
 def _subagent_event(se: Any) -> Event:
     """Convert a SubagentEvent (runtime) into a parent-stream Event."""
     et = (
@@ -305,6 +327,13 @@ class TurnEngine:
         # unlimited (budgets are an explicit opt-in via config/task fields).
         self.budget: Optional[Any] = None
         self._session_tokens = 0
+        # Tokens consumed by CHILD subagent runs, absorbed via _absorb_subagent_result
+        # (cumulative — the usage sidecar reports this level so the GUI's totals can
+        # include delegation work without double-counting per turn).
+        self._subagent_tokens = 0
+        # Last compaction's before/after token numbers (filled by _compact_now; merged
+        # into the COMPACTED event and the persisted notice fields).
+        self._last_compaction_stats: dict[str, Any] = {}
         # Observability spans (observability.py) — same post-construction pattern.
         self.traces: Optional[Any] = None
         self._turn_span: Optional[int] = None
@@ -411,6 +440,9 @@ class TurnEngine:
         tokens = data.get("tokens")
         if isinstance(tokens, (int, float)) and tokens > 0:
             self._session_tokens += int(tokens)
+            # Cumulative level for the usage sidecar: the next assistant message
+            # reports it, so the GUI's totals include delegation work.
+            self._subagent_tokens += int(tokens)
             if self.budget is not None:
                 try:
                     self.budget.record(int(tokens))
@@ -700,8 +732,11 @@ class TurnEngine:
                 yield Event(EventType.COMPACTING, {})
                 notice = await self._compact_now()
             if notice:
-                self._append_notice("compacted", notice)
-                yield Event(EventType.COMPACTED, {"text": notice})
+                self._append_notice("compacted", notice, **self._last_compaction_stats)
+                yield Event(
+                    EventType.COMPACTED,
+                    {"text": notice, **self._last_compaction_stats},
+                )
 
             turn: Optional[AssistantTurn] = None
             streamed: list[str] = []
@@ -767,8 +802,13 @@ class TurnEngine:
                     yield Event(EventType.COMPACTING, {})
                     notice = await self._compact_now(force=True)
                     if notice:
-                        self._append_notice("compacted", notice)
-                        yield Event(EventType.COMPACTED, {"text": notice})
+                        self._append_notice(
+                            "compacted", notice, **self._last_compaction_stats
+                        )
+                        yield Event(
+                            EventType.COMPACTED,
+                            {"text": notice, **self._last_compaction_stats},
+                        )
                         continue
                 # Auto-retry for transient provider errors (429/5xx/connection blips):
                 # only when NOTHING has been streamed (a retry after partial output
@@ -829,8 +869,11 @@ class TurnEngine:
                 if self.budget is not None:
                     try:
                         self.budget.record(
-                            turn.usage.input + turn.usage.output
-                            + turn.usage.cache_read + turn.usage.cache_write
+                            turn.usage.input
+                            + turn.usage.output
+                            + turn.usage.cache_read
+                            + turn.usage.cache_write,
+                            model=self.model,
                         )
                     # Boundary: this failure is reported or degraded by the caller by design; narrowing it
                     # would escalate one component's error into the whole session's.
@@ -839,7 +882,9 @@ class TurnEngine:
 
             self._turn_truncated = turn.finish_reason == "length"
             _sanitize_mangled_calls(turn)
-            self.messages.append(_assistant_message(turn, model=self.model))
+            self.messages.append(
+                _assistant_message(turn, model=self.model, subagent_tokens=self._subagent_tokens)
+            )
             payload: dict[str, Any] = {
                 "text": turn.text,
                 "tool_calls": [tc.name for tc in turn.tool_calls],
@@ -847,7 +892,13 @@ class TurnEngine:
             if turn.reasoning:
                 payload["reasoning"] = turn.reasoning
             if turn.usage is not None:
-                payload["usage"] = {"model": self.model, **turn.usage.as_dict()}
+                payload["usage"] = {
+                    "model": self.model,
+                    # Cumulative child-run tokens (level, like context) — folded into
+                    # the GUI's session totals.
+                    "subagent_tokens": self._subagent_tokens,
+                    **turn.usage.as_dict(),
+                }
             yield Event(EventType.ASSISTANT_MESSAGE, payload)
 
             if not turn.tool_calls:
@@ -915,6 +966,14 @@ class TurnEngine:
         )
         model = str(cfg.get("model") or "") or self.fast_model or self.model
 
+        # Before/after estimate for the "what did compaction free" line (P1): the last
+        # measured prompt-side total when we have one, else chars/4 over the outbound
+        # view. `after` is always the post-compaction estimate.
+        before = self._last_context_tokens or _compaction.estimate_tokens(
+            self._outbound_messages()
+        )
+        self._last_compaction_stats = {}
+
         def _build() -> Optional[_compaction.CompactionState]:
             return _compaction.build_state(
                 self.messages,
@@ -965,6 +1024,7 @@ class TurnEngine:
         if state is not None:
             self.compaction_state = state
             self._last_context_tokens = None  # stale once the outbound view shrank
+            stats = self._record_compaction_stats(before)
             notice = "Context compacted — earlier turns were summarized"
             # Checkpoint cross-reference: tell the agent that file states from
             # the summarized turns are preserved and recoverable.
@@ -979,14 +1039,31 @@ class TurnEngine:
                 # would escalate one component's error into the whole session's.
                 except Exception:
                     pass
+            notice += _compaction_delta_suffix(stats)
             return notice
         if failed or force:
             trimmed = _compaction.trim_state(self.messages, prior=self.compaction_state)
             if trimmed is not None:
                 self.compaction_state = trimmed
                 self._last_context_tokens = None
-                return "Context trimmed — oldest turns dropped (summary unavailable)"
+                stats = self._record_compaction_stats(before)
+                return (
+                    "Context trimmed — oldest turns dropped (summary unavailable)"
+                    + _compaction_delta_suffix(stats)
+                )
         return None
+
+    def _record_compaction_stats(self, before: int) -> dict[str, int]:
+        """Measure the post-compaction outbound view and stash before/after/freed for
+        the COMPACTED event and the persisted notice fields (read by the GUI)."""
+        after = _compaction.estimate_tokens(self._outbound_messages())
+        stats = {
+            "before_tokens": int(before),
+            "after_tokens": int(after),
+            "freed_tokens": max(int(before) - int(after), 0),
+        }
+        self._last_compaction_stats = stats
+        return stats
 
     # -- helpers ----------------------------------------------------------------
     async def _astream(self):
@@ -2746,7 +2823,12 @@ class TurnEngine:
         return out
 
 
-def _assistant_message(turn: AssistantTurn, model: Optional[str] = None) -> dict[str, Any]:
+def _assistant_message(
+    turn: AssistantTurn,
+    model: Optional[str] = None,
+    *,
+    subagent_tokens: int = 0,
+) -> dict[str, Any]:
     message: dict[str, Any] = {
         "role": "assistant",
         "content": turn.text or "",
@@ -2755,8 +2837,13 @@ def _assistant_message(turn: AssistantTurn, model: Optional[str] = None) -> dict
     if turn.usage is not None:
         # Display/aggregation sidecar (like `reasoning`): persisted with the message,
         # stripped before provider calls. Tagged with the model that produced it so
-        # per-model rollups survive mid-session model switches.
-        message["usage"] = {"model": model, **turn.usage.as_dict()}
+        # per-model rollups survive mid-session model switches. `subagent_tokens` is
+        # the CUMULATIVE child-run total (level, like context) — absent when 0 so
+        # older payloads stay byte-stable.
+        usage: dict[str, Any] = {"model": model, **turn.usage.as_dict()}
+        if subagent_tokens > 0:
+            usage["subagent_tokens"] = subagent_tokens
+        message["usage"] = usage
     if turn.reasoning:
         # Display-only thinking text — rendered by the GUI, stripped for every provider
         # (`_outbound_messages`); provider-private replay blocks go via `extras` instead.

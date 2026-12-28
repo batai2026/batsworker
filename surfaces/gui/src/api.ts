@@ -271,6 +271,30 @@ export async function getSessionBudget(
   };
 }
 
+/** Cross-session usage (P2 usage panel): today's total, daily history, per-session
+ *  ledger, per-model totals and the configured ceilings — all from BudgetStore. */
+export interface UsageOverview {
+  today: number;
+  daily: Record<string, number>;
+  sessions: Record<string, number>;
+  by_model: Record<string, number>;
+  session_token_budget?: number | null;
+  daily_token_budget?: number | null;
+}
+
+export async function getUsageOverview(): Promise<UsageOverview> {
+  const res = await fetch(`${httpBase()}/v1/usage/overview`);
+  const data = await res.json();
+  return {
+    today: Number(data.today) || 0,
+    daily: (data.daily ?? {}) as Record<string, number>,
+    sessions: (data.sessions ?? {}) as Record<string, number>,
+    by_model: (data.by_model ?? {}) as Record<string, number>,
+    session_token_budget: data.session_token_budget ?? null,
+    daily_token_budget: data.daily_token_budget ?? null,
+  };
+}
+
 // One event in an item's merged timeline (the detail pane renders the item's
 // whole story: filed → assigned/claimed → moves → comments, with attachments).
 export interface BoardTimelineEvent {

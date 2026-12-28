@@ -47,6 +47,18 @@ def test_store_accumulates(tmp_path):
     assert store.session_total("s2") == 10
 
 
+def test_store_records_by_model_history_and_session_totals(tmp_path):
+    from coworker.budget import _today
+
+    store = BudgetStore(tmp_path / "budget.json")
+    store.record(session_id="s1", task_id=None, tokens=100, model="gpt-5.5")
+    store.record(session_id="s2", task_id=None, tokens=50, model="claude-opus-4-8")
+    store.record(session_id="s1", task_id=None, tokens=25, model="gpt-5.5")
+    assert store.model_totals() == {"gpt-5.5": 125, "claude-opus-4-8": 50}
+    assert store.session_totals() == {"s1": 125, "s2": 50}
+    assert store.daily_history() == {_today(): 175}
+
+
 def test_zero_and_negative_tokens_not_recorded(tmp_path):
     store = BudgetStore(tmp_path / "budget.json")
     store.record(session_id="s1", task_id=None, tokens=0)
@@ -222,5 +234,36 @@ def test_rest_session_budget_endpoint(tmp_path, monkeypatch):
         r = client.get("/v1/sessions/s1/budget")
         assert r.status_code == 200, r.text
         assert r.json() == {"session_used": 250, "daily_used": 250}
+    finally:
+        client.close()
+
+
+def test_budget_overview_and_usage_endpoint(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from coworker.server.app import create_app
+
+    mgr = _configure(
+        tmp_path,
+        monkeypatch,
+        "session_token_budget = 700\ndaily_token_budget = 8000\n",
+    )
+    mgr.budget_store.record(session_id="s1", task_id=None, tokens=120, model="gpt-5.5")
+    mgr.budget_store.record(session_id="s2", task_id=None, tokens=30, model="gpt-5.5")
+    ov = mgr.budget_overview()
+    assert ov["today"] == 150
+    assert ov["sessions"] == {"s1": 120, "s2": 30}
+    assert ov["by_model"] == {"gpt-5.5": 150}
+    assert list(ov["daily"].values()) == [150]
+    assert ov["session_token_budget"] == 700 and ov["daily_token_budget"] == 8000
+
+    client = TestClient(create_app(mgr))
+    try:
+        r = client.get("/v1/usage/overview")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["today"] == 150
+        assert body["by_model"]["gpt-5.5"] == 150
+        assert body["sessions"]["s1"] == 120
     finally:
         client.close()

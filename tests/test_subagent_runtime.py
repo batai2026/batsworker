@@ -267,8 +267,21 @@ def test_parent_engine_absorbs_child_handoff(tmp_path):
         {"files": {str(child_file): "written"}, "tokens": 250}
     )
     assert parent.session_tokens == before + 250
+    assert parent._subagent_tokens == 250  # cumulative level for the usage sidecar
     snap = parent.provenance_snapshot()
     assert any(p.endswith("made_by_child.py") for p in snap)
+
+    # The usage sidecar reports the cumulative level (present only when > 0) — the
+    # GUI folds it into the session totals.
+    from coworker.engine import _assistant_message
+    from coworker.providers.base import AssistantTurn, TokenUsage
+
+    turn = AssistantTurn(
+        text="hi", finish_reason="stop", usage=TokenUsage(input=10, output=5)
+    )
+    msg = _assistant_message(turn, model="gpt-5.5", subagent_tokens=250)
+    assert msg["usage"]["subagent_tokens"] == 250
+    assert "subagent_tokens" not in _assistant_message(turn, model="gpt-5.5")["usage"]
     # The safety triangle now sees it: running what the child created carries
     # agent-created provenance in the parent session (fetch-then-execute too,
     # for a "downloaded" origin).

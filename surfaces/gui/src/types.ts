@@ -64,14 +64,18 @@ export interface TurnUsage {
   output: number;
   cache_read: number;
   cache_write: number;
+  // Cumulative child-run tokens reported on the latest sidecar (level, not a sum).
+  subagent_tokens?: number;
 }
 
 // Per-session accumulation, keyed by model id (multiple models when the user
 // switched mid-session). `context` = the latest round-trip's prompt-side total —
-// what currently occupies the active model's context window.
+// what currently occupies the active model's context window. `subagent` = the
+// cumulative tokens child subagent runs consumed (level from the sidecar).
 export interface SessionUsage {
   byModel: Record<string, TurnUsage>;
   context: number;
+  subagent: number;
 }
 
 export interface SessionInfo {

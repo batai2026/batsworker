@@ -110,6 +110,28 @@ def test_compacts_before_the_turn_when_estimate_crosses(tmp_path):
     )
 
 
+def test_compacted_event_carries_before_after_numbers(tmp_path):
+    """P1 compaction visualisation: the COMPACTED event and the persisted notice
+    carry the token estimate before/after the outbound view shrank."""
+    provider = CompactingProvider([AssistantTurn(text="done", finish_reason="stop")])
+    engine = make_engine(tmp_path, provider, messages=long_history(), cap=400)
+    events = collect(engine)
+    compacted = [e for e in events if e.type == EventType.COMPACTED]
+    assert compacted
+    data = compacted[0].data
+    assert data["before_tokens"] > data["after_tokens"] >= 0
+    assert data["freed_tokens"] == data["before_tokens"] - data["after_tokens"]
+    assert "freed" in data["text"]
+    notice = next(
+        m
+        for m in engine.messages
+        if m.get("role") == "notice" and m.get("kind") == "compacted"
+    )
+    assert notice["before_tokens"] == data["before_tokens"]
+    assert notice["after_tokens"] == data["after_tokens"]
+    assert notice["freed_tokens"] == data["freed_tokens"]
+
+
 def test_usage_signal_triggers_between_tool_turns(tmp_path):
     # History too small for the estimate path — only the reported usage crosses the
     # trigger, after iteration 1's round-trip. The compaction runs before iteration 2.

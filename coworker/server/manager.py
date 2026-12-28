@@ -511,6 +511,21 @@ class SessionManager(
             "daily_used": self.budget_store.day_total(),
         }
 
+    def budget_overview(self) -> dict[str, Any]:
+        """Cross-session usage panel data (P2): today's total, the daily history, the
+        per-session ledger, per-model totals, and the configured ceilings. Read-only."""
+        from ..config import load_config
+
+        cfg = load_config()
+        return {
+            "today": self.budget_store.day_total(),
+            "daily": self.budget_store.daily_history(),
+            "sessions": self.budget_store.session_totals(),
+            "by_model": self.budget_store.model_totals(),
+            "session_token_budget": cfg.session_token_budget,
+            "daily_token_budget": cfg.daily_token_budget,
+        }
+
     def _attach_checkpoints(self, session_id: str, engine: TurnEngine) -> None:
         """Give the engine its turn-checkpoint tracker (idempotent — the tracker
         persists per session id under the data dir, so a rebuild keeps history)."""

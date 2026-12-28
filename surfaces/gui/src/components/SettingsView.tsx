@@ -48,6 +48,7 @@ import {
 import { useThemePref } from "../theme";
 import { Icon } from "./Icon";
 import { PanelHead } from "./IntegrationsView";
+import { UsageSection } from "./UsageSection";
 import { ModelsTab } from "./ManageTabs";
 import { MemorySection } from "./MemorySection";
 import { PersonasTab } from "./PersonasTab";
@@ -62,7 +63,7 @@ import { showPersonas } from "../flags";
 // Models + Personas host the existing tab components inside the page shell (field re-skin to follow).
 // "appearance" is the General tab's stable key — callers deep-link with it, so the
 // rename (UX-021) changed only the label. "files" folded into General as a card.
-type SetTab = "appearance" | "models" | "context" | "skills" | "voice" | "memory" | "personas" | "security" | "subagents";
+type SetTab = "appearance" | "models" | "context" | "skills" | "voice" | "memory" | "personas" | "security" | "subagents" | "usage";
 
 const CARD = "rounded-xl2 border border-line bg-panel";
 const FIELD_LABEL = "text-[13px] font-medium text-ink";
@@ -87,6 +88,7 @@ const SET_TABS: {
   { key: "security", label: "Security", icon: "shield" },
   { key: "personas", label: "Coworkers", icon: "sparkle" },
   { key: "subagents", label: "Subagents", icon: "table" },
+  { key: "usage", label: "Usage", icon: "table" },
 ];
 
 export function SettingsView({
@@ -163,6 +165,8 @@ export function SettingsView({
             <SecuritySection />
           ) : tab === "subagents" ? (
             <SubagentsSection />
+          ) : tab === "usage" ? (
+            <UsageSection />
           ) : (
             <PersonasSection onOpenPersona={onOpenPersona} />
           )}

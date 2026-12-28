@@ -3,6 +3,7 @@ import {
   addTurnUsage,
   budgetLevel,
   budgetPercent,
+  cacheHitRate,
   contextLevel,
   emptyUsage,
   formatTokens,
@@ -55,6 +56,27 @@ describe("addTurnUsage", () => {
   it("buckets a missing model id under 'unknown'", () => {
     const u = addTurnUsage(emptyUsage(), turn({ model: undefined }));
     expect(u.byModel["unknown"].input).toBe(100);
+  });
+
+  it("keeps the cumulative subagent token level (latest report wins, older stays)", () => {
+    let u = addTurnUsage(emptyUsage(), turn({ subagent_tokens: 250 }));
+    expect(u.subagent).toBe(250);
+    u = addTurnUsage(u, turn({ subagent_tokens: 400 }));
+    expect(u.subagent).toBe(400);
+    // A later sidecar that omits the field must not reset the level.
+    u = addTurnUsage(u, turn());
+    expect(u.subagent).toBe(400);
+    expect(addTurnUsage(emptyUsage(), turn()).subagent).toBe(0);
+  });
+
+  it("computes the cache hit rate from the prompt-side split", () => {
+    // turn(): input 100 + cache_read 50 + cache_write 10 = 160 → 50/160 = 31%
+    const u = addTurnUsage(emptyUsage(), turn());
+    expect(cacheHitRate(u)).toBe(31);
+    expect(cacheHitRate(emptyUsage())).toBeNull();
+    // No cache split reported → 0 read of the prompt side → 0%
+    const plain = addTurnUsage(emptyUsage(), turn({ cache_read: 0, cache_write: 0 }));
+    expect(cacheHitRate(plain)).toBe(0);
   });
 });
 

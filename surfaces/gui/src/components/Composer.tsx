@@ -6,6 +6,7 @@ import { getSettings, inspectPdf, sessionSkills, type SessionSkillRow } from "..
 import {
   budgetLevel,
   budgetPercent,
+  cacheHitRate,
   contextLevel,
   formatTokens,
   tokensToCompaction,
@@ -147,6 +148,8 @@ interface Props {
   // Token-budget position (P0.2): ceilings from config.toml via /v1/settings, used
   // values from /v1/sessions/{id}/budget. Absent / no ceiling → no budget section.
   budget?: BudgetState;
+  // P2: open the Settings ▸ Usage panel (cross-session usage history).
+  onOpenUsage?: () => void;
   // §8.4 breaker tripped this turn: the mode chip says so quietly until the turn ends
   // or an ask_user answer resets the streak.
   reviewerPaused?: boolean;
@@ -725,6 +728,7 @@ export function Composer(props: Props) {
               contextBar={props.contextBar}
               compaction={props.compaction}
               budget={props.budget}
+              onOpenUsage={props.onOpenUsage}
               model={props.model}
               modelLabels={props.modelLabels}
             />
@@ -831,6 +835,7 @@ function UsageChip({
   contextBar,
   compaction,
   budget,
+  onOpenUsage,
   model,
   modelLabels,
 }: {
@@ -839,6 +844,7 @@ function UsageChip({
   contextBar?: boolean;
   compaction?: CompactionPolicy;
   budget?: BudgetState;
+  onOpenUsage?: () => void;
   model: string;
   modelLabels?: Record<string, string>;
 }) {
@@ -859,11 +865,11 @@ function UsageChip({
     level === "danger" ? "bg-danger" : level === "warn" ? "bg-warnInk" : "bg-accent";
   const hintTone =
     level === "danger" ? "text-danger" : level === "warn" ? "text-warnInk" : "text-faint";
-  // Release hold (owner call 2026-08-24): cumulative session totals need more vetting
-  // before they ship — cache-read sums across turns read like a bill. Until then the
-  // chip and popover speak context-window only. Flip this to restore the breakdown.
-  const SHOW_SESSION_TOTALS = false;
+  // Session totals restored (P1): the per-model breakdown lives in the popover with a
+  // cache-hit rate, a subagent-run row and a plain-language note (cumulative includes
+  // re-sent history — not a bill); the collapsed chip keeps the in-context figure.
   const { t } = useI18n();
+  const hitRate = cacheHitRate(usage);
   const labelFor = (id: string) =>
     id === "unknown" ? t("Unknown model") : modelLabels?.[id] || shortModel(id);
   // One field per line, session-summed (owner ask 2026-07-28). Values are cumulative
@@ -943,9 +949,7 @@ function UsageChip({
             )}
           </span>
         ) : (
-          <span className="tabular-nums">
-            {SHOW_SESSION_TOTALS ? formatTokens(total) : formatTokens(usage.context)}
-          </span>
+          <span className="tabular-nums">{formatTokens(usage.context)}</span>
         )}
       </button>
       {open && (
@@ -1005,7 +1009,6 @@ function UsageChip({
                 {budgetRow("daily", t("Today"), budget.dailyUsed, budget.dailyLimit)}
               </div>
             )}
-            {SHOW_SESSION_TOTALS && (<>
             <div className="text-[11px] uppercase tracking-[0.06em] text-faint font-semibold mb-1">
               {t("Session totals")}
             </div>
@@ -1039,7 +1042,41 @@ function UsageChip({
               <span className="text-faint">{t("Total")}</span>
               <span className="text-ink tabular-nums">{formatTokens(total)} {t("tokens")}</span>
             </div>
-            </>)}
+            {hitRate !== null && (
+              <div
+                className="mt-1 flex items-baseline justify-between text-[12px]"
+                data-testid="usage-cache-hit"
+              >
+                <span className="text-faint">{t("Cache hit rate")}</span>
+                <span className="text-ink tabular-nums">{hitRate}%</span>
+              </div>
+            )}
+            {usage.subagent > 0 && (
+              <div
+                className="mt-1 flex items-baseline justify-between text-[12px]"
+                data-testid="usage-subagent-row"
+              >
+                <span className="text-faint">{t("Subagent runs")}</span>
+                <span className="text-ink tabular-nums">
+                  {formatTokens(usage.subagent)} {t("tokens")}
+                </span>
+              </div>
+            )}
+            <div className="mt-2 text-[11px] text-faint leading-snug">
+              {t("Cumulative — every turn re-sends the history, so this is not a bill.")}
+            </div>
+            {onOpenUsage && (
+              <button
+                className="mt-2 text-[12px] text-accent hover:underline"
+                data-testid="usage-history-link"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenUsage();
+                }}
+              >
+                {t("Usage history…")}
+              </button>
+            )}
             {model && !modelLabels?.[model] && contextWindow === undefined && (
               <div className="mt-1 text-[11px] text-faint leading-snug">
                 {t("Context meter unavailable for custom models.")}

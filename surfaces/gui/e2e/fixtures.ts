@@ -1409,6 +1409,18 @@ export async function mockApi(page: import("@playwright/test").Page) {
     if (/\/v1\/sessions\/[^/]+\/budget$/.test(p)) {
       return json({ session_used: 17_000, daily_used: 30_000 });
     }
+    // Cross-session usage panel (P2): today, daily history, per-session ledger,
+    // per-model totals and the ceilings.
+    if (p.endsWith("/v1/usage/overview")) {
+      return json({
+        today: 150_000,
+        daily: { "2026-12-27": 40_000, "2026-12-28": 150_000 },
+        sessions: { "pinned-cowork-1": 90_000, "ops-1": 60_000 },
+        by_model: { "anthropic:claude-opus-4-8": 150_000 },
+        session_token_budget: 20_000,
+        daily_token_budget: 100_000,
+      });
+    }
     if (/\/v1\/sessions\/[^/]+\/unattended$/.test(p)) {
       const id = decodeURIComponent(p.split("/").slice(-2)[0]);
       if (m === "POST") {

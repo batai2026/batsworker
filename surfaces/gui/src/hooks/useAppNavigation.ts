@@ -20,7 +20,8 @@ export type SettingsTab =
   | "skills"
   | "voice"
   | "memory"
-  | "personas";
+  | "personas"
+  | "usage";
 
 export function useAppNavigation() {
   // Which automation the Automations surface opens on (set by the banner's Back

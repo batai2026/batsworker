@@ -72,4 +72,9 @@ def build_observability_router(manager: SessionManager) -> APIRouter:
     def observability_export(body: dict) -> dict[str, Any]:
         return manager.export_trace_otlp(str((body or {}).get("session_id", "")))
 
+    # -- cross-session token usage (P2 usage panel) --------------------------
+    @router.get("/v1/usage/overview")
+    def usage_overview() -> dict[str, Any]:
+        return manager.budget_overview()
+
     return router
