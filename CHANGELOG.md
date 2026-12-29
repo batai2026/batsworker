@@ -18,7 +18,44 @@ upstream `aisuite` / `andrewyng/openworker` repositories, and inventing a narrat
 from commit subjects would be worse than saying so. The `baseline-20261104` tag marks
 where this fork's own release line starts.
 
-## [Unreleased]
+## [1.0.9] — 2026-12-29
+
+### Added
+
+- **Multi-agent subagents P0–P2 landed** (`5530530`): the runtime, external
+  jobs, dynamic teams and custom roles that make OpenWorker a team of agents
+  instead of one.
+- **Knowledge-work builtin roles** — researcher, writer, analyst — alongside
+  the existing coding roles (`03bb23b`).
+- **First-class team pipelines** (`0dab71c`): staged work items chained on the
+  review gate; **bids + votes** record an opinion, a GUI pipeline view, and
+  cross-team convergence (`c90e124`).
+- **Sub-agent provenance and token usage flow back to the parent session**
+  (`397e21e`); the GUI gained the board detail race fix, team staffing UI,
+  subagent admin surface and run cancel (`9754ffa`).
+- **Usage metering P1/P2**: session totals restore, `subagent_tokens` folded
+  into GUI session totals, compaction before/after snapshots, and a
+  cross-session usage panel (`f81157a`).
+- **Interactive ceilings for sessions and days + read-only budget bars** in the
+  usage popover (`f46f64f`); the usage meter shows the auto-compaction
+  threshold, status colour and distance-to-compaction (`2b2d012`).
+- **Media & voice**: `view_image` vision tool surface (`974a862`), video
+  understanding via ffprobe/ffmpeg frames + offline transcription backend
+  (`3a34f98`), and voice + media capabilities with a transcriber role in the
+  catalog (`c59a1b2`).
+- **Personas**: catalog install auto-trusts the entry key and
+  `TrustedKeyStore.add` accepts inline key text (`8ed5fd8`); public key pinned
+  in the GUI install with auto-refreshed git-clone cache (`a83e374`);
+  subagent_roles templates carried through install snapshot and export zip
+  (`cf7d40f`).
+- **Token-usage meter enhancement plan** in `docs/design` (`00abe01`).
+
+### Fixed
+
+- **`test_token_usage.py` assertion caught up with the `subagent_tokens`
+  payload** — the event usage always carries the field (0 when no sub-agents
+  ran); the persisted message still omits it when 0 so older payloads stay
+  byte-stable.
 
 ## [1.0.8] — 2026-12-13
 

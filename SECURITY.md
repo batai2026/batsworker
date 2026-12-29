@@ -6,7 +6,7 @@ security report about this project materially different from one about a library
 this file explains both **how to reach us** and **what we already consider in scope**.
 
 - Product: **OpenWorker** · package `coworker` · repo `batai2026/batsworker`
-- Current release: **1.0.8**
+- Current release: **1.0.9**
 - Status: open beta
 
 ## Reporting a vulnerability
@@ -28,7 +28,7 @@ please enable private reporting" — no details — and we will open a private c
 
 ### What to include
 
-- Affected version (`1.0.8`, or the installer filename you have)
+- Affected version (`1.0.9`, or the installer filename you have)
 - Platform (macOS arm64 / macOS x64 / Windows) and how the app was installed
 - What an attacker gains — code execution, reading files outside the workspace,
   exfiltrating connector tokens, bypassing an approval prompt
@@ -60,12 +60,13 @@ release gets fixes — with one exception that matters more than the rest.
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| 1.0.8 | ✅ | Current release. Tagged `v1.0.8` when the release workflow runs |
-| 1.0.7 | ❌ not supported | Previous published release. Gets no further fixes; update to 1.0.8 |
-| 1.0.6 | ❌ not supported | Built from `main` at `507655b`, but **was never tagged or published**: no `v1.0.6` tag exists locally or on the remote, and the release list stops at `v1.0.5`. Superseded by 1.0.8; update |
-| 1.0.5 | ❌ not supported | Previous published release. Gets no further fixes; update to 1.0.8 |
-| 1.0.5-rc1 | ⚠️ pre-release | Tagged *after* `v1.0.5` (2026-11-12) and carries work not in the release, including `uv.lock`. No fixes promised; use 1.0.8 or later |
-| 1.0.4 | ⚠️ upgrade required | Gets no fixes; please update to 1.0.8 |
+| 1.0.9 | ✅ | Current release. Tagged `v1.0.9` when the release workflow runs |
+| 1.0.8 | ❌ not supported | Previous published release. Gets no further fixes; update to 1.0.9 |
+| 1.0.7 | ❌ not supported | Previous published release. Gets no further fixes; update to 1.0.9 |
+| 1.0.6 | ❌ not supported | Built from `main` at `507655b`, but **was never tagged or published**: no `v1.0.6` tag exists locally or on the remote, and the release list stops at `v1.0.5`. Superseded by 1.0.9; update |
+| 1.0.5 | ❌ not supported | Previous published release. Gets no further fixes; update to 1.0.9 |
+| 1.0.5-rc1 | ⚠️ pre-release | Tagged *after* `v1.0.5` (2026-11-12) and carries work not in the release, including `uv.lock`. No fixes promised; use 1.0.9 or later |
+| 1.0.4 | ⚠️ upgrade required | Gets no fixes; please update to 1.0.9 |
 | 1.0.0 — 1.0.3 | ❌ not supported | **Update immediately — see below** |
 | 0.x, upstream `andrewyng/openworker` | ❌ | Different codebase; report upstream |
 
@@ -83,7 +84,7 @@ installed, and run. **1.0.4** rotated the updater to this project's own key and 
 own release feed (`github.com/batai2026/batsworker/releases/latest/download/latest.json`);
 1.0.5 and later carry the same configuration.
 
-If you are running 1.0.3 or earlier, install 1.0.8 from
+If you are running 1.0.3 or earlier, install 1.0.9 from
 <https://github.com/batai2026/batsworker/releases> rather than relying on the in-app
 updater, since in those versions the updater is the thing you should not trust. This
 is documented here so users on old builds can act on it.

@@ -329,16 +329,28 @@ def _run_engine(tmp_path):
 def test_engine_attaches_usage_to_event_and_message(tmp_path):
     engine, events = _run_engine(tmp_path)
     assistant = next(ev for ev in events if ev.type == EventType.ASSISTANT_MESSAGE)
-    expected = {
+    # The event payload always carries `subagent_tokens` (cumulative child-run total,
+    # 0 when no sub-agents ran -- folded into the GUI's session totals, engine.py).
+    expected_event = {
+        "model": "gpt-5.5",
+        "subagent_tokens": 0,
+        "input": 100,
+        "output": 20,
+        "cache_read": 5,
+        "cache_write": 0,
+    }
+    assert assistant.data["usage"] == expected_event
+    # The persisted message omits `subagent_tokens` when 0 (older payloads stay
+    # byte-stable, engine._assistant_message), so it stays the compact shape.
+    expected_persisted = {
         "model": "gpt-5.5",
         "input": 100,
         "output": 20,
         "cache_read": 5,
         "cache_write": 0,
     }
-    assert assistant.data["usage"] == expected
     persisted = next(m for m in engine.messages if m.get("role") == "assistant")
-    assert persisted["usage"] == expected
+    assert persisted["usage"] == expected_persisted
 
 
 def test_outbound_messages_strip_usage_sidecar(tmp_path):
